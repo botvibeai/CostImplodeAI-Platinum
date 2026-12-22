@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 // CostImplodeAI smoke checks.
-// Usage: SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a
-// Reads the operator token from SMOKE_ADMIN_TOKEN. Never prints tokens or client keys.
+// Usage:
+//   SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a
+//   SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3b
+//   (stage 3b also reads NATIVE1API_KEY and COMETAPI_KEY from the environment)
+//
+// 3A = Standby smoke (no provider keys needed).
+// 3B = Live smoke (both provider keys saved; makes a few small live requests).
+// Reads secrets from environment variables only. Never prints tokens, provider
+// keys, or client keys.
 
 const args = process.argv.slice(2);
 
@@ -13,21 +20,38 @@ function flag(name, fallback) {
 const baseUrl = flag("base-url", "").replace(/\/+$/, "");
 const stage = flag("stage", "3a");
 const adminToken = process.env.SMOKE_ADMIN_TOKEN ?? "";
+const nativeKey = process.env.NATIVE1API_KEY ?? "";
+const cometKey = process.env.COMETAPI_KEY ?? "";
+
+function usage() {
+  console.error(
+    "Usage: SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a|3b",
+  );
+  console.error(
+    "Stage 3b also needs NATIVE1API_KEY and COMETAPI_KEY in the environment (never as flags).",
+  );
+}
 
 if (!baseUrl || !adminToken) {
-  console.error(
-    "Usage: SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a",
-  );
+  usage();
   process.exit(2);
 }
-if (stage !== "3a") {
-  console.error(`Unsupported stage for now: ${stage}`);
+if (stage !== "3a" && stage !== "3b") {
+  console.error(`Unsupported stage: ${stage}. Use 3a or 3b.`);
+  process.exit(2);
+}
+if (stage === "3b" && (!nativeKey || !cometKey)) {
+  console.error("Stage 3b needs NATIVE1API_KEY and COMETAPI_KEY in the environment.");
+  console.error(
+    "Save both in Settings -> Project settings -> Secrets, then run again. Never pass keys as flags.",
+  );
   process.exit(2);
 }
 
 const results = [];
 let failures = 0;
 const secrets = [adminToken];
+if (stage === "3b") secrets.push(nativeKey, cometKey);
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -41,6 +65,7 @@ function redact(text) {
   return out
     .replace(/ci_live_[A-Za-z0-9_-]+/g, "ci_live_[REDACTED]")
     .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "sk-[REDACTED]")
     .slice(0, 400);
 }
 
@@ -78,11 +103,76 @@ function errCode(res) {
   return isRecord(res.json) && isRecord(res.json.error) ? res.json.error.code : null;
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function statsWindowsOk(json) {
+  const windows = isRecord(json) && isRecord(json.windows) ? json.windows : null;
+  if (!windows) return false;
+  const windowNames = ["today", "7d", "30d", "all_time"];
+  return windowNames.every((name) => {
+    const window = windows[name];
+    return (
+      isRecord(window) &&
+      typeof window.requests === "number" &&
+      typeof window.ok === "number" &&
+      typeof window.failed === "number" &&
+      typeof window.tokens?.total === "number" &&
+      typeof window.cost_usd === "number" &&
+      typeof window.baseline_usd === "number" &&
+      typeof window.saved_usd === "number" &&
+      typeof window.avg_saved_pct === "number" &&
+      isRecord(window.cache_hits)
+    );
+  });
+}
+
+function contentOf(res) {
+  const choices = isRecord(res.json) && Array.isArray(res.json.choices) ? res.json.choices : [];
+  const first = choices[0];
+  const message = isRecord(first) && isRecord(first.message) ? first.message : null;
+  return message && typeof message.content === "string" ? message.content : "";
+}
+
 function finish() {
   const passed = results.filter((result) => result.pass).length;
-  console.log(`\n3A smoke: ${passed} passed, ${failures} failed`);
+  const label = stage === "3b" ? "3B" : "3A";
+  console.log(`\n${label} smoke: ${passed} passed, ${failures} failed`);
   process.exit(failures === 0 ? 0 : 1);
 }
+
+async function ensureSmokeWorkspace() {
+  const list = await call("GET", "/admin/workspaces", { auth: "admin" });
+  const workspaces =
+    isRecord(list.json) && Array.isArray(list.json.workspaces) ? list.json.workspaces : [];
+  check("workspace list works", list.status === 200, `status ${list.status}`);
+  let workspace = workspaces.find(
+    (item) => isRecord(item) && item.name === "smoke" && item.status === "active",
+  );
+  if (workspace) {
+    check("reuse smoke workspace", true);
+  } else {
+    const created = await call("POST", "/admin/workspaces", {
+      auth: "admin",
+      body: { name: "smoke", plan: "free" },
+    });
+    workspace = isRecord(created.json) ? created.json.workspace : null;
+    check(
+      "create smoke workspace",
+      created.status === 201 &&
+        isRecord(workspace) &&
+        typeof workspace.id === "string" &&
+        workspace.id.startsWith("ws_"),
+      `status ${created.status} body ${created.text}`,
+    );
+  }
+  return isRecord(workspace) && typeof workspace.id === "string" ? workspace : null;
+}
+
+// ---------------------------------------------------------------------------
+// 3A - Standby smoke (no provider keys).
+// ---------------------------------------------------------------------------
 
 async function run() {
   // Liveness.
@@ -143,35 +233,8 @@ async function run() {
   );
 
   // Workspace and key creation (reuse the "smoke" workspace when it exists).
-  const list = await call("GET", "/admin/workspaces", { auth: "admin" });
-  const workspaces =
-    isRecord(list.json) && Array.isArray(list.json.workspaces) ? list.json.workspaces : [];
-  check(
-    "workspace list works",
-    list.status === 200 && Array.isArray(workspaces),
-    `status ${list.status}`,
-  );
-  let workspace = workspaces.find(
-    (item) => isRecord(item) && item.name === "smoke" && item.status === "active",
-  );
-  if (workspace) {
-    check("reuse smoke workspace", true);
-  } else {
-    const created = await call("POST", "/admin/workspaces", {
-      auth: "admin",
-      body: { name: "smoke", plan: "free" },
-    });
-    workspace = isRecord(created.json) ? created.json.workspace : null;
-    check(
-      "create smoke workspace",
-      created.status === 201 &&
-        isRecord(workspace) &&
-        typeof workspace.id === "string" &&
-        workspace.id.startsWith("ws_"),
-      `status ${created.status} body ${created.text}`,
-    );
-  }
-  if (!isRecord(workspace) || typeof workspace.id !== "string") {
+  const workspace = await ensureSmokeWorkspace();
+  if (!workspace) {
     finish();
     return;
   }
@@ -285,30 +348,12 @@ async function run() {
   // Public routes.
   const stats = await call("GET", "/v1/public/stats");
   const statsJson = isRecord(stats.json) ? stats.json : {};
-  const windowNames = ["today", "7d", "30d", "all_time"];
-  const windowsOk =
-    isRecord(statsJson.windows) &&
-    windowNames.every((name) => {
-      const window = statsJson.windows[name];
-      return (
-        isRecord(window) &&
-        typeof window.requests === "number" &&
-        typeof window.ok === "number" &&
-        typeof window.failed === "number" &&
-        typeof window.tokens?.total === "number" &&
-        typeof window.cost_usd === "number" &&
-        typeof window.baseline_usd === "number" &&
-        typeof window.saved_usd === "number" &&
-        typeof window.avg_saved_pct === "number" &&
-        isRecord(window.cache_hits)
-      );
-    });
   check(
     "public stats has the expected shape",
     stats.status === 200 &&
       statsJson.launch_state === "standby" &&
       typeof statsJson.generated_at === "number" &&
-      windowsOk &&
+      statsWindowsOk(statsJson) &&
       (statsJson.best === null || isRecord(statsJson.best)) &&
       (statsJson.worst === null || isRecord(statsJson.worst)) &&
       "updated_at" in statsJson,
@@ -372,7 +417,537 @@ async function run() {
   finish();
 }
 
-run().catch((error) => {
+// ---------------------------------------------------------------------------
+// 3B - Live smoke. Needs NATIVE1API_KEY and COMETAPI_KEY in the environment.
+// Uses the separate "smoke" workspace (public_stats_enabled = 0). Always
+// restores the launch state and workspace mode it found before the run.
+// ---------------------------------------------------------------------------
+
+async function run3b() {
+  // Liveness and control preflight.
+  const health = await call("GET", "/health");
+  check(
+    "/health returns 200 ok with a request id",
+    health.status === 200 &&
+      health.json?.ok === true &&
+      health.json?.service === "gateway" &&
+      health.headers.has("x-request-id"),
+    `status ${health.status}`,
+  );
+
+  const control0 = await call("GET", "/admin/control", { auth: "admin" });
+  const initialControl =
+    isRecord(control0.json) && isRecord(control0.json.control) ? control0.json.control : null;
+  const initialLaunch =
+    typeof initialControl?.launch_state === "string" ? initialControl.launch_state : "";
+  const controlOk =
+    control0.status === 200 &&
+    initialControl !== null &&
+    initialControl.master_mode === "normal" &&
+    (initialLaunch === "standby" || initialLaunch === "live");
+  check(
+    "admin control is readable: master mode normal, launch is standby or live",
+    controlOk,
+    `status ${control0.status} control ${JSON.stringify(initialControl)}`,
+  );
+  if (!controlOk) {
+    finish();
+    return;
+  }
+
+  // Workspace setup: reuse or create "smoke"; keep it out of public stats.
+  const workspace = await ensureSmokeWorkspace();
+  if (!workspace) {
+    finish();
+    return;
+  }
+  const workspaceId = workspace.id;
+
+  const publicStats = await call("POST", `/admin/workspaces/${workspaceId}/public-stats`, {
+    auth: "admin",
+    body: { enabled: false },
+  });
+  check(
+    "smoke workspace is excluded from public stats",
+    publicStats.status === 200 && publicStats.json?.workspace?.public_stats_enabled === false,
+    `status ${publicStats.status} body ${publicStats.text}`,
+  );
+
+  const detail0 = await call("GET", `/admin/workspaces/${workspaceId}`, { auth: "admin" });
+  const detailOk = detail0.status === 200 && isRecord(detail0.json?.settings);
+  check("workspace detail is readable", detailOk, `status ${detail0.status} body ${detail0.text}`);
+  if (!detailOk) {
+    finish();
+    return;
+  }
+  const initialMode =
+    typeof detail0.json.settings.mode === "string" ? detail0.json.settings.mode : "auto";
+
+  // Save and verify both provider keys (Vault encrypts; keys are never echoed).
+  let keysOk = true;
+  for (const [provider, apiKey] of [
+    ["native1api", nativeKey],
+    ["cometapi", cometKey],
+  ]) {
+    const save = await call("PUT", `/admin/workspaces/${workspaceId}/providers/${provider}`, {
+      auth: "admin",
+      body: { api_key: apiKey },
+    });
+    const saved = isRecord(save.json) ? save.json.provider : null;
+    const verified =
+      save.status === 200 &&
+      isRecord(saved) &&
+      saved.status === "verified" &&
+      typeof saved.model_count === "number" &&
+      saved.model_count > 0;
+    if (!verified) keysOk = false;
+    check(
+      `${provider} key is saved and verified with models in the catalog`,
+      verified,
+      `status ${save.status} provider ${JSON.stringify(saved ?? save.text)}`,
+    );
+    check(
+      `${provider} key is not echoed in the response`,
+      !save.text.includes(apiKey) && !save.text.includes(apiKey.slice(-12)),
+      "response contains the provider key",
+    );
+  }
+  if (!keysOk) {
+    finish();
+    return;
+  }
+
+  // Both catalogs must be loaded before any live traffic.
+  const adminHealth = await call("GET", "/admin/health", { auth: "admin" });
+  const ah = isRecord(adminHealth.json) ? adminHealth.json : {};
+  const catalogsLoaded =
+    adminHealth.status === 200 &&
+    ah.ok === true &&
+    ah.catalogs?.native1api?.loaded === true &&
+    ah.catalogs?.native1api?.models > 0 &&
+    ah.catalogs?.cometapi?.loaded === true &&
+    ah.catalogs?.cometapi?.models > 0;
+  check(
+    "admin health passes with both catalogs loaded",
+    catalogsLoaded,
+    `status ${adminHealth.status} body ${adminHealth.text}`,
+  );
+  if (!catalogsLoaded) {
+    finish();
+    return;
+  }
+
+  // Client key for this run.
+  const keyRes = await call("POST", `/admin/workspaces/${workspaceId}/keys`, {
+    auth: "admin",
+    body: { label: `smoke-3b-${Date.now()}` },
+  });
+  const clientKey =
+    isRecord(keyRes.json) && typeof keyRes.json.secret === "string" ? keyRes.json.secret : "";
+  if (clientKey) secrets.push(clientKey);
+  check(
+    "create client key",
+    keyRes.status === 201 && clientKey.startsWith("ci_live_") && isRecord(keyRes.json?.key),
+    `status ${keyRes.status} body ${keyRes.text}`,
+  );
+  if (!clientKey) {
+    finish();
+    return;
+  }
+
+  // Start from Auto so the first request must pick Native1API as the primary lane.
+  const setAuto = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
+    auth: "admin",
+    body: { mode: "auto" },
+  });
+  const autoSet = setAuto.status === 200 && setAuto.json?.settings?.mode === "auto";
+  check("workspace mode is set to auto", autoSet, `status ${setAuto.status} body ${setAuto.text}`);
+  if (!autoSet) {
+    finish();
+    return;
+  }
+
+  const runStartedAt = Date.now();
+  const nonce = Math.random().toString(36).slice(2, 8);
+  const expectedEvents = [];
+  let launchChanged = false;
+  let liveError = null;
+
+  try {
+    // Flip to Live.
+    const live = await call("POST", "/admin/control/launch", {
+      auth: "admin",
+      body: { state: "live" },
+    });
+    launchChanged = true;
+    const liveOk = live.status === 200 && live.json?.control?.launch_state === "live";
+    check("launch flips to live", liveOk, `status ${live.status} body ${live.text}`);
+
+    if (liveOk) {
+      // Gateway health and model list for the smoke workspace.
+      const gw = await call("GET", "/v1/health/gateways", { token: clientKey });
+      const lanes = gw.json?.lanes;
+      check(
+        "gateway health shows live, auto mode, and both lanes verified with models",
+        gw.status === 200 &&
+          gw.json?.launch_state === "live" &&
+          gw.json?.effective_mode === "auto" &&
+          lanes?.native1api?.key_status === "verified" &&
+          lanes?.native1api?.models > 0 &&
+          lanes?.cometapi?.key_status === "verified" &&
+          lanes?.cometapi?.models > 0,
+        `status ${gw.status} body ${gw.text}`,
+      );
+
+      const modelsRes = await call("GET", "/v1/models", { token: clientKey });
+      const modelItems = Array.isArray(modelsRes.json?.data) ? modelsRes.json.data : [];
+      const autoItem = modelItems.find((item) => isRecord(item) && item.id === "aetherius/auto");
+      const autoProviders = Array.isArray(autoItem?.ci?.providers) ? autoItem.ci.providers : [];
+      const providersOf = (item) =>
+        isRecord(item) && Array.isArray(item.ci?.providers) ? item.ci.providers : [];
+      const listingHas = (provider) =>
+        modelItems.some(
+          (item) =>
+            isRecord(item) && item.id !== "aetherius/auto" && providersOf(item).includes(provider),
+        );
+      check(
+        "/v1/models lists aetherius/auto first, with models from both lanes",
+        modelsRes.status === 200 &&
+          modelsRes.json?.object === "list" &&
+          modelItems[0]?.id === "aetherius/auto" &&
+          autoProviders.includes("native1api") &&
+          autoProviders.includes("cometapi") &&
+          listingHas("native1api") &&
+          listingHas("cometapi"),
+        `status ${modelsRes.status} body ${modelsRes.text.slice(0, 200)}`,
+      );
+
+      // Real request 1: auto routes to Native1API primary; unique prompt stays out of old cache.
+      const prompt1 = `Smoke test ${runStartedAt} ${nonce}. Reply with one word: pong.`;
+      const body1 = {
+        model: "aetherius/auto",
+        messages: [{ role: "user", content: prompt1 }],
+        max_tokens: 64,
+      };
+      const first = await call("POST", "/v1/chat/completions", { token: clientKey, body: body1 });
+      const firstId = first.headers.get("x-request-id") ?? "";
+      const firstModel = first.headers.get("x-ci-model") ?? "";
+      const firstContent = contentOf(first);
+      check(
+        "live auto request is served by Native1API on the primary lane (cache miss)",
+        first.status === 200 &&
+          first.headers.get("x-ci-provider") === "native1api" &&
+          first.headers.get("x-ci-lane") === "primary" &&
+          first.headers.get("x-ci-failover") === "0" &&
+          first.headers.get("x-ci-cache") === "miss" &&
+          ["economy", "balanced", "frontier"].includes(first.headers.get("x-ci-tier") ?? "") &&
+          firstModel.length > 0 &&
+          first.headers.has("x-request-id") &&
+          firstContent.trim().length > 0,
+        `status ${first.status} provider ${first.headers.get("x-ci-provider")} lane ${first.headers.get("x-ci-lane")} failover ${first.headers.get("x-ci-failover")} cache ${first.headers.get("x-ci-cache")} tier ${first.headers.get("x-ci-tier")} model ${firstModel} body ${first.text}`,
+      );
+      if (firstId) {
+        expectedEvents.push({
+          label: "primary request",
+          requestId: firstId,
+          provider: "native1api",
+          lane: "primary",
+          cacheHit: false,
+          cacheTier: 0,
+          zeroCost: false,
+        });
+      }
+
+      // Real request 2: identical body must come from the Level 1 cache.
+      const second = await call("POST", "/v1/chat/completions", { token: clientKey, body: body1 });
+      const secondId = second.headers.get("x-request-id") ?? "";
+      const secondContent = contentOf(second);
+      check(
+        "identical repeat is a Level 1 cache hit with the same answer",
+        second.status === 200 &&
+          second.headers.get("x-ci-cache") === "hit" &&
+          second.headers.get("x-ci-provider") === "native1api" &&
+          second.headers.get("x-ci-model") === firstModel &&
+          secondContent.length > 0 &&
+          secondContent === firstContent,
+        `status ${second.status} cache ${second.headers.get("x-ci-cache")} provider ${second.headers.get("x-ci-provider")} model ${second.headers.get("x-ci-model")} body ${second.text}`,
+      );
+      if (secondId) {
+        expectedEvents.push({
+          label: "cache hit",
+          requestId: secondId,
+          provider: "native1api",
+          lane: "primary",
+          cacheHit: true,
+          cacheTier: 1,
+          zeroCost: true,
+        });
+      }
+
+      // Failover check (design 17.1): flip the workspace to cometapi_only and back.
+      // Use an explicit model on CometAPI: the first model when both lanes list it,
+      // else another model shared by both lists, else any listed CometAPI model.
+      const cometModels = modelItems.filter(
+        (item) =>
+          isRecord(item) &&
+          typeof item.id === "string" &&
+          item.id !== "aetherius/auto" &&
+          providersOf(item).includes("cometapi"),
+      );
+      const firstListing = modelItems.find((item) => isRecord(item) && item.id === firstModel);
+      const sharedWithNative = cometModels.filter((item) =>
+        providersOf(item).includes("native1api"),
+      );
+      const pickedComet =
+        (firstListing && providersOf(firstListing).includes("cometapi") ? firstListing : null) ??
+        sharedWithNative.find((item) => isRecord(item.ci?.prices)) ??
+        sharedWithNative[0] ??
+        cometModels.find(
+          (item) => Array.isArray(item.ci?.tier_band) && item.ci.tier_band.length > 0,
+        ) ??
+        cometModels.find((item) => isRecord(item.ci?.prices)) ??
+        cometModels[0] ??
+        null;
+      const cometModel = pickedComet ? pickedComet.id : "";
+      check(
+        "failover check: a CometAPI model is listed in /v1/models",
+        cometModel.length > 0,
+        "no CometAPI models listed",
+      );
+
+      const toComet = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
+        auth: "admin",
+        body: { mode: "cometapi_only" },
+      });
+      const cometModeOk =
+        toComet.status === 200 && toComet.json?.settings?.mode === "cometapi_only";
+      check(
+        "failover check: workspace mode flips to cometapi_only",
+        cometModeOk,
+        `status ${toComet.status} body ${toComet.text}`,
+      );
+      if (cometModeOk && cometModel) {
+        const prompt2 = `Smoke failover check ${runStartedAt} ${nonce}. Reply with one word: comet.`;
+        const backup = await call("POST", "/v1/chat/completions", {
+          token: clientKey,
+          body: { model: cometModel, messages: [{ role: "user", content: prompt2 }], max_tokens: 64 },
+        });
+        const backupId = backup.headers.get("x-request-id") ?? "";
+        check(
+          "failover check: cometapi_only request is served by CometAPI on the backup lane",
+          backup.status === 200 &&
+            backup.headers.get("x-ci-provider") === "cometapi" &&
+            backup.headers.get("x-ci-lane") === "backup" &&
+            backup.headers.get("x-ci-failover") === "0" &&
+            backup.headers.get("x-ci-cache") === "miss" &&
+            backup.headers.get("x-ci-model") === cometModel &&
+            contentOf(backup).trim().length > 0,
+          `status ${backup.status} provider ${backup.headers.get("x-ci-provider")} lane ${backup.headers.get("x-ci-lane")} cache ${backup.headers.get("x-ci-cache")} model ${cometModel} body ${backup.text}`,
+        );
+        if (backupId) {
+          expectedEvents.push({
+            label: "CometAPI-only request",
+            requestId: backupId,
+            provider: "cometapi",
+            lane: "backup",
+            cacheHit: false,
+            cacheTier: 0,
+            zeroCost: false,
+          });
+        }
+      }
+
+      const backToAuto = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
+        auth: "admin",
+        body: { mode: "auto" },
+      });
+      const autoModeOk = backToAuto.status === 200 && backToAuto.json?.settings?.mode === "auto";
+      check(
+        "failover check: workspace mode flips back to auto",
+        autoModeOk,
+        `status ${backToAuto.status} body ${backToAuto.text}`,
+      );
+      if (autoModeOk) {
+        const prompt3 = `Smoke back on primary ${runStartedAt} ${nonce}. Reply with one word: pong.`;
+        const again = await call("POST", "/v1/chat/completions", {
+          token: clientKey,
+          body: { model: "aetherius/auto", messages: [{ role: "user", content: prompt3 }], max_tokens: 64 },
+        });
+        const againId = again.headers.get("x-request-id") ?? "";
+        check(
+          "failover check: auto request after the flip back is served by Native1API again",
+          again.status === 200 &&
+            again.headers.get("x-ci-provider") === "native1api" &&
+            again.headers.get("x-ci-lane") === "primary" &&
+            again.headers.get("x-ci-cache") === "miss" &&
+            contentOf(again).trim().length > 0,
+          `status ${again.status} provider ${again.headers.get("x-ci-provider")} lane ${again.headers.get("x-ci-lane")} cache ${again.headers.get("x-ci-cache")} body ${again.text}`,
+        );
+        if (againId) {
+          expectedEvents.push({
+            label: "auto request after flip back",
+            requestId: againId,
+            provider: "native1api",
+            lane: "primary",
+            cacheHit: false,
+            cacheTier: 0,
+            zeroCost: false,
+          });
+        }
+      }
+
+      // Public read routes while live. Smoke stays out of public numbers.
+      const stats = await call("GET", "/v1/public/stats");
+      const statsJson = isRecord(stats.json) ? stats.json : {};
+      check(
+        "public stats responds while live with the expected shape",
+        stats.status === 200 &&
+          statsJson.launch_state === "live" &&
+          typeof statsJson.generated_at === "number" &&
+          statsWindowsOk(statsJson) &&
+          (statsJson.best === null || isRecord(statsJson.best)) &&
+          (statsJson.worst === null || isRecord(statsJson.worst)) &&
+          "updated_at" in statsJson,
+        `status ${stats.status} body ${stats.text}`,
+      );
+      const publicHealth = await call("GET", "/v1/public/health");
+      check(
+        "public health shows live and both lanes available with models",
+        publicHealth.status === 200 &&
+          publicHealth.json?.launch_state === "live" &&
+          publicHealth.json?.lanes?.native1api?.available === true &&
+          publicHealth.json?.lanes?.native1api?.models > 0 &&
+          publicHealth.json?.lanes?.cometapi?.available === true &&
+          publicHealth.json?.lanes?.cometapi?.models > 0,
+        `status ${publicHealth.status} body ${publicHealth.text}`,
+      );
+    }
+  } catch (error) {
+    liveError = error;
+  } finally {
+    // Always restore launch and workspace mode before any other check.
+    if (launchChanged) {
+      try {
+        await call("POST", "/admin/control/launch", {
+          auth: "admin",
+          body: { state: initialLaunch },
+        });
+      } catch {
+        // Reported by the restore checks below.
+      }
+    }
+    try {
+      await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
+        auth: "admin",
+        body: { mode: initialMode },
+      });
+    } catch {
+      // Reported by the restore checks below.
+    }
+  }
+
+  if (liveError) {
+    check(
+      "live check sequence completed without an error",
+      false,
+      liveError instanceof Error ? liveError.message : String(liveError),
+    );
+  }
+
+  // Restore checks.
+  const controlAfter = await call("GET", "/admin/control", { auth: "admin" });
+  check(
+    `launch state is restored to ${initialLaunch}`,
+    controlAfter.status === 200 && controlAfter.json?.control?.launch_state === initialLaunch,
+    `status ${controlAfter.status} launch ${controlAfter.json?.control?.launch_state}`,
+  );
+  const detailAfter = await call("GET", `/admin/workspaces/${workspaceId}`, { auth: "admin" });
+  check(
+    `workspace mode is restored to ${initialMode}`,
+    detailAfter.status === 200 && detailAfter.json?.settings?.mode === initialMode,
+    `status ${detailAfter.status} mode ${detailAfter.json?.settings?.mode}`,
+  );
+  if (initialLaunch === "standby") {
+    const refused = await call("POST", "/v1/chat/completions", {
+      token: clientKey,
+      body: {
+        model: "aetherius/auto",
+        messages: [{ role: "user", content: "smoke after restore" }],
+        max_tokens: 8,
+      },
+    });
+    check(
+      "requests are refused again after restore (503 gateway_standby)",
+      refused.status === 503 && errCode(refused) === "gateway_standby",
+      `status ${refused.status} code ${errCode(refused)}`,
+    );
+  }
+
+  // Event pipeline: poll D1 (through admin usage) for every live request event.
+  if (expectedEvents.length > 0) {
+    let recent = [];
+    let usageOk = false;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const usage = await call("GET", `/admin/workspaces/${workspaceId}/usage`, { auth: "admin" });
+      if (usage.status === 200 && Array.isArray(usage.json?.recent_events)) {
+        recent = usage.json.recent_events;
+        usageOk = true;
+        if (
+          expectedEvents.every((exp) =>
+            recent.some((ev) => isRecord(ev) && ev.request_id === exp.requestId),
+          )
+        ) {
+          break;
+        }
+      }
+      await sleep(1000);
+    }
+    const byId = new Map(recent.filter((ev) => isRecord(ev)).map((ev) => [ev.request_id, ev]));
+    const missing = expectedEvents.filter((exp) => !byId.has(exp.requestId));
+    check(
+      "usage shows every live request event (queue to D1)",
+      usageOk && missing.length === 0,
+      `usage ok=${usageOk}, missing ${missing.map((item) => item.label).join(", ") || "none"}`,
+    );
+    for (const exp of expectedEvents) {
+      const ev = byId.get(exp.requestId);
+      const pass =
+        isRecord(ev) &&
+        ev.outcome === "ok" &&
+        ev.final_provider === exp.provider &&
+        ev.lane === exp.lane &&
+        ev.cache_hit === exp.cacheHit &&
+        (!exp.cacheHit || ev.cache_tier === 1) &&
+        (!exp.zeroCost || ev.cost_usd === 0) &&
+        ev.failover === false;
+      check(
+        `event recorded for ${exp.label}: ${exp.provider}, ${exp.lane}${exp.cacheHit ? ", cache tier 1, zero cost" : ""}`,
+        pass,
+        ev ? JSON.stringify(ev) : "event not found",
+      );
+    }
+  } else {
+    check("usage shows every live request event (queue to D1)", false, "no live requests completed");
+  }
+
+  // Public feed must not show any smoke request (workspace public_stats_enabled = 0).
+  const feed = await call("GET", "/v1/public/feed");
+  const feedItems =
+    isRecord(feed.json) && Array.isArray(feed.json.items) ? feed.json.items : [];
+  const leaked = feedItems.filter(
+    (item) => isRecord(item) && typeof item.ts === "number" && item.ts >= runStartedAt,
+  );
+  check(
+    "public feed shows no smoke requests (public stats off)",
+    feed.status === 200 && isRecord(feed.json) && Array.isArray(feed.json.items) && leaked.length === 0,
+    `status ${feed.status} items from this run ${leaked.length}`,
+  );
+
+  finish();
+}
+
+const entry = stage === "3b" ? run3b : run;
+entry().catch((error) => {
   console.error(redact(error instanceof Error ? error.message : String(error)));
   process.exit(1);
 });

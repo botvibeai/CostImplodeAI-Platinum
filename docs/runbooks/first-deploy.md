@@ -11,16 +11,22 @@ Zone: `costimplodeai.com`. Never use the other account ("Latenode").
 
 - **3A - Standby smoke (no provider keys needed):** health, admin auth, workspace
   and key creation, provider-key save path with a fake key (expected to fail
-  verification), Standby refusal, public stats shape.
-- **3B - Live smoke (needs both provider keys verified):** catalogs loaded from
-  both providers, a real request on Native1API, a Level 1 cache hit, a failover
-  check, attach `api.costimplodeai.com`, Tail logs in R2, public stats updated.
+  verification), Standby refusal, public stats shape, CORS, ingest token.
+- **3B - Live smoke (needs both provider keys verified):** both keys saved and
+  verified on the `smoke` workspace, both catalogs loaded, a real
+  `aetherius/auto` request on Native1API, a Level 1 cache hit, a failover check
+  (workspace mode `cometapi_only` and back), request events in D1, public stats
+  shape, and no smoke data in the public feed. Attach `api.costimplodeai.com`
+  only after 3B passes.
 
-Run 3A always. Run 3B only when `NATIVE1API_KEY` and `COMETAPI_KEY` are saved in
-Settings -> Project settings -> Secrets (or entered through the admin API at
-test time). Otherwise 3B moves to Phase 8.
+Run 3A only for the first Standby deploy, before real provider keys are saved.
+3A replaces the `smoke` workspace Native1API key with a fake key and expects
+empty catalogs, so it fails after 3B. Run 3B when `NATIVE1API_KEY` and
+`COMETAPI_KEY` are saved in Settings -> Project settings -> Secrets (or entered
+through the admin API at test time). Otherwise 3B moves to Phase 8.
 
 Live smoke uses one separate workspace named `smoke` with `public_stats_enabled = 0`.
+Smoke requests never count in public stats and never appear in the public feed.
 
 ## Before starting
 
@@ -148,47 +154,107 @@ Standby refuses chat/models/gateway-health, checks the public routes and CORS
 allowlist, and checks that `/__internal/ingest` rejects a missing token. It never
 prints the admin token or the client key.
 
+Run 3A only before real provider keys are saved. After keys are saved, run 3B
+(section 6) instead.
+
 Telemetry check after the run: Tail batches land in R2 `ci-primary-logs` under
 `logs/YYYY/MM/DD/<timestamp>-<batchId>.jsonl`. Log lines are redacted before they
 reach R2.
 
-## 6. 3B - Live smoke and `api.costimplodeai.com` (deferred until keys exist)
+## 6. 3B - Live smoke and `api.costimplodeai.com`
 
-Do this only when both `NATIVE1API_KEY` and `COMETAPI_KEY` are saved in Settings
--> Project settings -> Secrets. Never paste keys in chat.
+Run this only when both `NATIVE1API_KEY` and `COMETAPI_KEY` are saved in Settings
+-> Project settings -> Secrets, and the command environment has them as
+environment variables (`NATIVE1API_KEY`, `COMETAPI_KEY`). Never paste keys in
+chat or pass them as command flags. The Native1API wallet needs a small balance.
+The run makes four small non-streaming requests; the cache hit uses no provider
+tokens.
 
-1. Save and verify both keys for the `smoke` workspace through the admin API (or
-   the console when it exists):
+### 6.1 Run 3B on the current address
 
-   ```sh
-   curl -X PUT "$BASE/admin/workspaces/$WS/providers/native1api" \
-     -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
-     -d '{"api_key":"<NATIVE1API_KEY>"}'
-   curl -X PUT "$BASE/admin/workspaces/$WS/providers/cometapi" \
-     -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
-     -d '{"api_key":"<COMETAPI_KEY>"}'
-   ```
+```sh
+set -a; . ./.dev.vars.phase3; set +a
+SMOKE_ADMIN_TOKEN="$ADMIN_TOKEN" npm run smoke -- \
+  --base-url https://ci-primary-gateway.michael-38d.workers.dev --stage 3b
+```
 
-   Use a shell variable or stdin so the key is not left in history. Expect
-   `status: "verified"` and `model_count > 0` for both.
-2. Check `/admin/health`: both catalogs loaded, `ok: true`.
-3. Flip launch to `live` through `POST /admin/control/launch` and create a client
-   key for the `smoke` workspace. Send a small non-streaming chat request on
-   Native1API, send it again for a Level 1 cache hit (`x-ci-cache: hit`), and run
-   a failover check. Flip launch back to `standby` when done.
-4. Attach the hostname. In `workers/gateway/wrangler.jsonc` set
-   `"workers_dev": false` and add:
+The script (`scripts/smoke.mjs --stage 3b`) runs these checks:
+
+1. `/health` responds; `/admin/control` shows master mode `normal` and launch
+   `standby` or `live` (anything else stops the run before changes).
+2. Finds or creates the active `smoke` workspace and sets `public_stats_enabled = 0`.
+3. Saves both provider keys through `PUT /admin/workspaces/:id/providers/:provider`.
+   Expects `status = verified`, `model_count > 0`, and no key echoed back.
+4. `/admin/health`: `ok = true`, both catalogs loaded with models. If a key or a
+   catalog fails, the script stops here; launch state is not changed.
+5. Sets workspace mode `auto`, flips launch to `live`, and checks
+   `/v1/health/gateways` and `/v1/models`.
+6. Sends a small `aetherius/auto` request. Expects `200`, `x-ci-provider: native1api`,
+   `x-ci-lane: primary`, `x-ci-failover: 0`, `x-ci-cache: miss`, a tier header, and
+   answer text.
+7. Sends the identical request again. Expects `x-ci-cache: hit`, the same model,
+   and the same answer (Level 1 cache).
+8. Failover check: flips the workspace mode to `cometapi_only` and sends one
+   request on an explicit CometAPI model (the first model when both catalogs list
+   it, else another shared model, else any listed CometAPI model). Expects
+   `x-ci-provider: cometapi`, `x-ci-lane: backup`, `x-ci-failover: 0`. Flips back
+   to `auto` and sends one more auto request: expects Native1API primary again.
+9. While live: `/v1/public/stats` has the expected shape with `launch_state: live`,
+   and `/v1/public/health` shows both lanes available with models.
+10. Always restores the launch state and workspace mode found at the start
+    (Standby and `auto` during Phase 3), checks the restore, and when the restored
+    state is Standby checks that chat is refused again (`503 gateway_standby`).
+11. Polls `GET /admin/workspaces/:id/usage` for up to 30 s until all four request
+    events are in D1: the primary request, the cache hit (`cache_hit: true`,
+    `cache_tier: 1`, `cost_usd: 0`), the CometAPI-only request, and the auto
+    request after the flip back.
+12. `/v1/public/feed` has no item from this run (smoke workspace is not public).
+
+Expected: `3B smoke: N passed, 0 failed` and exit code 0. If a check fails while
+live, the script still restores launch state and workspace mode. Fix the cause,
+then rerun 3B.
+
+### 6.2 Operator checks after 3B passes
+
+- **Tail logs in R2:** list today's objects under `logs/YYYY/MM/DD/` in
+  `ci-primary-logs` (UTC date). Open one and scan for key patterns (`ci_live_`,
+  `Bearer`, `sk-`). Expect zero matches.
+- **Public stats and feed:** `GET /v1/public/stats` and `GET /v1/public/feed`.
+  The smoke workspace is excluded, so no smoke request appears there. When real
+  public workspaces exist, only their requests appear.
+- **Workspace usage:** `GET /admin/workspaces/<smoke id>/usage` shows the four
+  smoke events and the workspace counters.
+
+### 6.3 Attach `api.costimplodeai.com` (after 6.1 passes and owner gives go)
+
+1. In `workers/gateway/wrangler.jsonc`: set `"workers_dev": false` and add:
 
    ```jsonc
    "routes": [{ "pattern": "api.costimplodeai.com", "custom_domain": true }]
    ```
 
-   In `workers/tail/wrangler.jsonc` set `INGEST_URL` to
-   `https://api.costimplodeai.com/__internal/ingest`. Redeploy Tail, then Gateway.
-   This adds one new DNS record for `api.costimplodeai.com` and nothing else.
-5. Repeat the 3A smoke against `https://api.costimplodeai.com`, then confirm Tail
-   logs in R2, public stats updated, and `/v1/public/feed` shows only public
-   workspaces.
+2. In `workers/tail/wrangler.jsonc`: set `INGEST_URL` to
+   `https://api.costimplodeai.com/__internal/ingest`.
+3. Redeploy Tail, then Gateway:
+
+   ```sh
+   npx wrangler deploy -c workers/tail/wrangler.jsonc
+   npx wrangler deploy -c workers/gateway/wrangler.jsonc
+   ```
+
+   This adds one new DNS record for `api.costimplodeai.com` and nothing else. Do
+   not touch the root or `www` records.
+4. Run 3B again against the new address:
+
+   ```sh
+   set -a; . ./.dev.vars.phase3; set +a
+   SMOKE_ADMIN_TOKEN="$ADMIN_TOKEN" npm run smoke -- \
+     --base-url https://api.costimplodeai.com --stage 3b
+   ```
+
+5. Confirm `https://api.costimplodeai.com/health` returns 200, Tail logs still
+   land in R2, and `GET /v1/public/stats` works on the new address. Confirm the
+   root and `www` records are unchanged. Do not run 3A on this stack again.
 
 ## Rollback
 
@@ -209,5 +275,7 @@ Do this only when both `NATIVE1API_KEY` and `COMETAPI_KEY` are saved in Settings
   `ci-primary-async`, `ci-primary-aetherius`, `ci-primary-gateway` (test address
   only).
 - 3A smoke: 25/25 passed. Tail log objects observed in R2.
-- 3B not run: provider keys are not saved yet. `api.costimplodeai.com` is not
-  attached.
+- 3B checks are in `scripts/smoke.mjs` (`--stage 3b`) and section 6 of this
+  runbook. 3B has not run yet: provider keys are not saved.
+- `api.costimplodeai.com` is not attached. Tail and Gateway still use the
+  `workers.dev` test address.
