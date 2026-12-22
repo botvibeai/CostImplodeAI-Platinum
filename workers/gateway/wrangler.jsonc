@@ -3,23 +3,25 @@
   "name": "ci-primary-gateway",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "workers_dev": false,
+  // Phase 3A test address. Set to false and add the api.costimplodeai.com custom domain at 3B.
+  "workers_dev": true,
   "observability": { "enabled": true },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "ci-primary-db",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "e34ae6de-e623-49d1-9ebf-900579a210aa",
+      "migrations_dir": "../../packages/db/migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "CONFIG_KV",
-      "id": "00000000000000000000000000000000"
+      "id": "5cf1a1c87c414328b853902bd88d317b"
     },
     {
       "binding": "CACHE_KV",
-      "id": "11111111111111111111111111111111"
+      "id": "99719422adc24bf282466e6ee365b2a1"
     }
   ],
   "durable_objects": {

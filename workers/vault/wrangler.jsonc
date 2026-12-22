@@ -12,19 +12,20 @@
     {
       "binding": "DB",
       "database_name": "ci-primary-db",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "e34ae6de-e623-49d1-9ebf-900579a210aa",
+      "migrations_dir": "../../packages/db/migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "CONFIG_KV",
-      "id": "00000000000000000000000000000000"
+      "id": "5cf1a1c87c414328b853902bd88d317b"
     }
   ],
   "secrets_store_secrets": [
     {
       "binding": "VAULT_KEK",
-      "store_id": "00000000000000000000000000000000",
+      "store_id": "f73e4e95c8db479fa42d7c9e11b8b3d3",
       "secret_name": "ci-primary-vault-kek"
     }
   ],

@@ -12,6 +12,7 @@
     }
   ],
   "vars": {
-    "INGEST_URL": "https://api.costimplodeai.com/__internal/ingest"
+    // Phase 3A test address. Switch to https://api.costimplodeai.com/__internal/ingest at 3B.
+    "INGEST_URL": "https://ci-primary-gateway.michael-38d.workers.dev/__internal/ingest"
   }
 }

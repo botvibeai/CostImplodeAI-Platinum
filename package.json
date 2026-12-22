@@ -19,6 +19,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "dry-run": "npm run dry-run --workspaces --if-present",
+    "provision": "node scripts/provision-stack.mjs",
+    "smoke": "node scripts/smoke.mjs",
     "check": "npm run typecheck && npm run lint && npm test"
   },
   "devDependencies": {

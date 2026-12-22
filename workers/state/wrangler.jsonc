@@ -13,13 +13,14 @@
     {
       "binding": "DB",
       "database_name": "ci-primary-db",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "e34ae6de-e623-49d1-9ebf-900579a210aa",
+      "migrations_dir": "../../packages/db/migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "CONFIG_KV",
-      "id": "00000000000000000000000000000000"
+      "id": "5cf1a1c87c414328b853902bd88d317b"
     }
   ],
   "tail_consumers": [{ "service": "ci-primary-tail" }]
