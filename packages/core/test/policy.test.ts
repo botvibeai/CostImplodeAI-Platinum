@@ -158,6 +158,25 @@ describe("auto tiers", () => {
     expect(selectTierCandidates("frontier", [m("short-top", { contextWindow: 100_000 })])).toEqual([]);
   });
 
+  it("never returns non-chat models such as decisions-only models", () => {
+    const catalog = [
+      m("decisions", {
+        inputUsdPerMtok: 0.1,
+        outputUsdPerMtok: 0.1,
+        contextWindow: 131_000,
+        capabilities: {
+          tools: false,
+          structuredOutput: false,
+          reasoning: false,
+          vision: false,
+          chat: false,
+        },
+      }),
+      m("chat-model", { inputUsdPerMtok: 1, outputUsdPerMtok: 2 }),
+    ];
+    expect(selectTierCandidates("economy", catalog).map((x) => x.modelId)).toEqual(["chat-model"]);
+  });
+
   it("prefers listed model ids when they are eligible, and falls back to the band otherwise", () => {
     expect(
       selectTierCandidates("balanced", primaryTierCatalog, ["mid-c", "missing"]).map((x) => x.modelId),

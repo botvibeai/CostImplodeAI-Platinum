@@ -10,7 +10,7 @@ import type { CatalogModel, ModelCapabilities, ModelCatalog, ProviderId } from "
  * - a price of `-1` marks a non-SLA sentinel; `$0` / `$0` marks a free model
  */
 const ID_KEYS = ["id", "model", "model_id", "name"];
-const DISPLAY_KEYS = ["display_name", "displayName", "title"];
+const DISPLAY_KEYS = ["display_name", "displayName", "title", "name"];
 const INPUT_PRICE_KEYS = [
   "input_per_million",
   "input_usd_per_mtok",
@@ -21,6 +21,7 @@ const INPUT_PRICE_KEYS = [
   "prompt_price",
   "input",
   "prompt",
+  "inputDollarsPer1M",
 ];
 const OUTPUT_PRICE_KEYS = [
   "output_per_million",
@@ -32,6 +33,7 @@ const OUTPUT_PRICE_KEYS = [
   "completion_price",
   "output",
   "completion",
+  "outputDollarsPer1M",
 ];
 const CACHED_PRICE_KEYS = [
   "cached_input_per_million",
@@ -47,6 +49,7 @@ const CONTEXT_KEYS = [
   "max_context",
   "max_input_tokens",
   "context",
+  "contextWindow",
 ];
 const MAX_OUTPUT_KEYS = ["max_output_tokens", "max_completion_tokens", "max_output"];
 
@@ -81,6 +84,29 @@ function toNumber(value: unknown): number | null {
   return null;
 }
 
+/** Parse a token count that may be a number or a short string such as "1M" or "131K". */
+function toTokenCount(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/,/g, "").toUpperCase();
+  const match = /^(\d+(?:\.\d+)?)\s*([KM])?$/.exec(text);
+  if (!match) return null;
+  const base = Number(match[1]);
+  if (!Number.isFinite(base)) return null;
+  const scale = match[2] === "M" ? 1_000_000 : match[2] === "K" ? 1_000 : 1;
+  return Math.round(base * scale);
+}
+
+function pickTokenCount(record: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    if (key in record) {
+      const parsed = toTokenCount(record[key]);
+      if (parsed !== null) return parsed;
+    }
+  }
+  return null;
+}
+
 function pickNumber(
   primary: Record<string, unknown> | null,
   fallback: Record<string, unknown>,
@@ -96,6 +122,13 @@ function pickNumber(
     }
   }
   return null;
+}
+
+/** True for provider families that are decisions-only; those models reject /v1/chat/completions. */
+function isDecisionsProvider(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const name = value.trim().toLowerCase();
+  return name === "jev group" || name === "jev" || name === "jev-group" || name === "decisions";
 }
 
 function readCapabilities(record: Record<string, unknown>): ModelCapabilities {
@@ -129,13 +162,15 @@ export function normalizeModel(raw: unknown, provider: ProviderId): CatalogModel
   const input = pickNumber(pricing, record, INPUT_PRICE_KEYS);
   const output = pickNumber(pricing, record, OUTPUT_PRICE_KEYS);
   const cached = pickNumber(pricing, record, CACHED_PRICE_KEYS);
-  const context = pickNumber(null, record, CONTEXT_KEYS);
+  const context = pickTokenCount(record, CONTEXT_KEYS);
   const maxOutput = pickNumber(null, record, MAX_OUTPUT_KEYS);
 
   const isSentinel = (input !== null && input < 0) || (output !== null && output < 0);
   const pricingKnown = !isSentinel && input !== null && output !== null;
   const isFree = pricingKnown && input === 0 && output === 0;
   const nonSla = isSentinel || isFree || modelId.startsWith("free/") || record.non_sla === true;
+  const capabilities = readCapabilities(record);
+  if (isDecisionsProvider(record.provider)) capabilities.chat = false;
 
   return {
     provider,
@@ -147,7 +182,7 @@ export function normalizeModel(raw: unknown, provider: ProviderId): CatalogModel
       cached !== null && cached >= 0 && pricingKnown ? cached : null,
     contextWindow: context !== null && context > 0 ? context : null,
     maxOutput: maxOutput !== null && maxOutput > 0 ? maxOutput : null,
-    capabilities: readCapabilities(record),
+    capabilities,
     nonSla,
     pricingKnown,
   };

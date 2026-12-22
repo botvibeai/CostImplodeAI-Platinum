@@ -290,3 +290,21 @@ then rerun 3B.
   not the key or the gate code.
 - `api.costimplodeai.com` is not attached. Tail and Gateway still use the
   `workers.dev` test address.
+- 2026-12-22 (later, with owner go): `native1api.com` zone changed. Bot Fight Mode
+  is off (`fight_mode: false`) and a WAF custom skip rule `ci-primary-v1-skip`
+  skips `bic` and `securityLevel` for
+  `(http.host eq "native1api.com" and starts_with(http.request.uri.path, "/v1/"))`.
+  `https://native1api.com/v1/models` answers JSON 401 (no challenge).
+- 2026-12-22 (later): catalog discovery now also reads Native1API's public
+  catalog `https://native1api.com/api/public/models` to fill prices and context
+  (its `/v1/models` omits them), and keeps `Jev Group` decisions-only models out
+  of auto routing (they reject `/v1/chat/completions`). Vault, Aetherius and
+  Gateway redeployed. All 243 tests pass.
+- 3B run 2026-12-22 after those fixes: 28 passed, 6 failed. Both provider keys
+  verify and both catalogs load. The four auto requests pick `deepseek-v4-flash`
+  on Native1API, get HTTP 402 `Insufficient balance`, and fail over to CometAPI
+  (`failover: true`, reason `insufficient_balance`). Both keys report
+  `balance_usd: 0` and a free-model pool of 10,000,000 tokens
+  (`tokens_remaining: 10000000`); free `free/*` models work, but paid models need
+  a USD wallet balance. 3B stays blocked until Native1API has a small USD
+  balance. Launch state is restored to Standby and workspace mode is `auto`.

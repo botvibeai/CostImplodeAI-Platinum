@@ -17,6 +17,8 @@ export interface ModelCapabilities {
   structuredOutput: boolean;
   reasoning: boolean;
   vision: boolean;
+  /** False when the model is not usable on /v1/chat/completions (for example decisions-only models). Missing means true. */
+  chat?: boolean;
 }
 
 /** One normalized model from a provider catalog. `null` prices mean "pricing unknown". */

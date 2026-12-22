@@ -18,16 +18,97 @@ describe("listProviderModels", () => {
   it("calls the provider models URL with bearer auth and returns the parsed body", async () => {
     const calls: Call[] = [];
     const payload = { object: "list", data: [{ id: "m1" }] };
-    const result = await listProviderModels(
-      "native1api",
-      "test-key",
-      fakeFetch(new Response(JSON.stringify(payload), { status: 200 }), calls),
-    );
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push({ url: String(input), init });
+      if (String(input) === "https://native1api.com/api/public/models") {
+        return new Response(JSON.stringify({ models: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify(payload), { status: 200 });
+    };
+    const result = await listProviderModels("native1api", "test-key", fetchImpl);
     expect(result).toEqual({ ok: true, status: 200, body: payload });
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(calls[0]!.url).toBe("https://native1api.com/v1/models");
     expect(calls[0]!.init?.method).toBe("GET");
     expect(calls[0]!.init?.headers).toEqual({ Authorization: "Bearer test-key" });
+    expect(calls[1]!.url).toBe("https://native1api.com/api/public/models");
+  });
+
+  it("merges Native1API public catalog prices and context into the model list", async () => {
+    const calls: Call[] = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push({ url: String(input), init });
+      if (String(input) === "https://native1api.com/api/public/models") {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                id: "m1",
+                name: "Model One",
+                provider: "Jev Group",
+                inputDollarsPer1M: 1,
+                outputDollarsPer1M: 2,
+                contextWindow: "1M",
+              },
+              {
+                id: "not-in-key-list",
+                name: "Other",
+                inputDollarsPer1M: 9,
+                outputDollarsPer1M: 9,
+                contextWindow: "64K",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ object: "list", data: [{ id: "m1" }, { id: "m2" }] }),
+        { status: 200 },
+      );
+    };
+
+    const result = await listProviderModels("native1api", "test-key", fetchImpl);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.body).toEqual({
+      object: "list",
+      data: [
+        {
+          id: "m1",
+          name: "Model One",
+          provider: "Jev Group",
+          contextWindow: "1M",
+          inputDollarsPer1M: 1,
+          outputDollarsPer1M: 2,
+        },
+        { id: "m2" },
+      ],
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.url).toBe("https://native1api.com/api/public/models");
+    expect(calls[1]!.init?.headers).toBeUndefined();
+  });
+
+  it("keeps the /v1/models list when the Native1API public catalog fails", async () => {
+    const payload = { object: "list", data: [{ id: "m1" }] };
+    const fetchImpl: FetchLike = async (input) =>
+      String(input) === "https://native1api.com/api/public/models"
+        ? new Response("nope", { status: 500 })
+        : new Response(JSON.stringify(payload), { status: 200 });
+    const result = await listProviderModels("native1api", "test-key", fetchImpl);
+    expect(result).toEqual({ ok: true, status: 200, body: payload });
+  });
+
+  it("does not call a public catalog for CometAPI", async () => {
+    const calls: string[] = [];
+    const fetchImpl: FetchLike = async (input) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({ data: [{ id: "m1" }] }), { status: 200 });
+    };
+    const result = await listProviderModels("cometapi", "test-key", fetchImpl);
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual(["https://api.cometapi.com/v1/models"]);
   });
 
   it("returns the error text on a non-2xx response", async () => {

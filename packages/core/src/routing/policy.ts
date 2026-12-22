@@ -68,9 +68,14 @@ export function combinedPrice(model: CatalogModel): number {
   return (model.inputUsdPerMtok ?? 0) + (model.outputUsdPerMtok ?? 0);
 }
 
-/** A model can be auto-routed only with a known paid SLA price and a known context window. */
+/** A model can be auto-routed only when it is a chat model with a known paid SLA price and a known context window. */
 export function isAutoEligible(model: CatalogModel): boolean {
-  return model.pricingKnown && !model.nonSla && model.contextWindow !== null;
+  return (
+    model.pricingKnown &&
+    !model.nonSla &&
+    model.contextWindow !== null &&
+    model.capabilities.chat !== false
+  );
 }
 
 /** Most expensive paid (SLA) model in the primary catalog at request time. */

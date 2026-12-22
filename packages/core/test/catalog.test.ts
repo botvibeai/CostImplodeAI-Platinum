@@ -143,6 +143,69 @@ describe("normalizeCatalog", () => {
     expect(catalog.models[0]!.displayName).toBe("a");
   });
 
+  it("reads Native1API public catalog fields and K/M context strings", () => {
+    const catalog = normalizeCatalog(
+      {
+        data: [
+          {
+            id: "paid-model",
+            name: "Paid Model",
+            inputDollarsPer1M: 2,
+            outputDollarsPer1M: 6,
+            contextWindow: "1M",
+          },
+          {
+            id: "free/example",
+            name: "Free Example",
+            inputDollarsPer1M: 0,
+            outputDollarsPer1M: 0,
+            contextWindow: "131K",
+          },
+        ],
+      },
+      "native1api",
+      1,
+    );
+    const paid = catalog.models[0]!;
+    expect(paid.displayName).toBe("Paid Model");
+    expect(paid.inputUsdPerMtok).toBe(2);
+    expect(paid.outputUsdPerMtok).toBe(6);
+    expect(paid.contextWindow).toBe(1_000_000);
+    expect(paid.pricingKnown).toBe(true);
+    expect(paid.nonSla).toBe(false);
+    const free = catalog.models[1]!;
+    expect(free.contextWindow).toBe(131_000);
+    expect(free.nonSla).toBe(true);
+  });
+
+  it("marks decisions-only models from the Jev Group provider as non-chat", () => {
+    const decisions = normalizeModel(
+      {
+        id: "drex-v2.0",
+        provider: "Jev Group",
+        inputDollarsPer1M: 0.2,
+        outputDollarsPer1M: 0.2,
+        contextWindow: "131K",
+      },
+      "native1api",
+    );
+    expect(decisions?.capabilities.chat).toBe(false);
+    expect(decisions?.pricingKnown).toBe(true);
+    expect(decisions?.nonSla).toBe(false);
+
+    const chat = normalizeModel(
+      {
+        id: "deepseek-v4-flash",
+        provider: "DeepSeek",
+        inputDollarsPer1M: 0.25,
+        outputDollarsPer1M: 0.25,
+        contextWindow: "1M",
+      },
+      "native1api",
+    );
+    expect(chat?.capabilities.chat).toBeUndefined();
+  });
+
   it("returns an empty list for unusable payloads", () => {
     expect(normalizeCatalog(null, "native1api", 1).models).toEqual([]);
     expect(normalizeCatalog({ data: "nope" }, "native1api", 1).models).toEqual([]);

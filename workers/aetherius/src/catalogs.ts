@@ -30,6 +30,7 @@ function parseCapabilities(raw: string): ModelCapabilities {
         structuredOutput: parsed.structuredOutput === true,
         reasoning: parsed.reasoning === true,
         vision: parsed.vision === true,
+        ...(parsed.chat === false ? { chat: false } : {}),
       };
     }
   } catch {
