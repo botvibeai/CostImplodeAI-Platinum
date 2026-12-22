@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { getProviderRuleOverride, normalizeCatalog, normalizeModel } from "@ci/core";
+
+describe("normalizeCatalog", () => {
+  it("accepts an OpenAI-style list with bare ids and marks pricing unknown", () => {
+    const catalog = normalizeCatalog(
+      { object: "list", data: [{ id: "gpt-x", object: "model" }] },
+      "native1api",
+      1_700_000_000_000,
+    );
+    expect(catalog.provider).toBe("native1api");
+    expect(catalog.fetchedAt).toBe(1_700_000_000_000);
+    expect(catalog.models).toHaveLength(1);
+    const model = catalog.models[0]!;
+    expect(model.modelId).toBe("gpt-x");
+    expect(model.displayName).toBe("gpt-x");
+    expect(model.pricingKnown).toBe(false);
+    expect(model.inputUsdPerMtok).toBeNull();
+    expect(model.outputUsdPerMtok).toBeNull();
+    expect(model.contextWindow).toBeNull();
+    expect(model.nonSla).toBe(false);
+    expect(model.capabilities).toEqual({
+      tools: false,
+      structuredOutput: false,
+      reasoning: false,
+      vision: false,
+    });
+  });
+
+  it("reads nested pricing, context, output limit, and capabilities", () => {
+    const catalog = normalizeCatalog(
+      {
+        data: [
+          {
+            id: "claude-y",
+            display_name: "Claude Y",
+            pricing: {
+              input_per_million: "3.00",
+              output_per_million: "$15.00",
+              cached_input_per_million: 0.3,
+            },
+            context_window: 200_000,
+            max_output_tokens: 8192,
+            capabilities: { tools: true, reasoning: true, structured_outputs: true },
+            supported_parameters: ["tools", "json_schema", "vision"],
+          },
+        ],
+      },
+      "cometapi",
+      5,
+    );
+    const model = catalog.models[0]!;
+    expect(model.provider).toBe("cometapi");
+    expect(model.displayName).toBe("Claude Y");
+    expect(model.inputUsdPerMtok).toBe(3);
+    expect(model.outputUsdPerMtok).toBe(15);
+    expect(model.cachedInputUsdPerMtok).toBe(0.3);
+    expect(model.contextWindow).toBe(200_000);
+    expect(model.maxOutput).toBe(8192);
+    expect(model.pricingKnown).toBe(true);
+    expect(model.nonSla).toBe(false);
+    expect(model.capabilities).toEqual({
+      tools: true,
+      structuredOutput: true,
+      reasoning: true,
+      vision: true,
+    });
+  });
+
+  it("reads top-level price aliases and context_length", () => {
+    const model = normalizeModel(
+      { id: "m", input_price: 1.5, output_price: 6, context_length: 128_000 },
+      "native1api",
+    );
+    expect(model).not.toBeNull();
+    expect(model!.inputUsdPerMtok).toBe(1.5);
+    expect(model!.outputUsdPerMtok).toBe(6);
+    expect(model!.contextWindow).toBe(128_000);
+    expect(model!.pricingKnown).toBe(true);
+  });
+
+  it("marks $0 models and free/ models as non-SLA", () => {
+    const free = normalizeModel(
+      { id: "m", pricing: { input_per_million: 0, output_per_million: "0.00" } },
+      "native1api",
+    );
+    expect(free!.pricingKnown).toBe(true);
+    expect(free!.inputUsdPerMtok).toBe(0);
+    expect(free!.nonSla).toBe(true);
+
+    const freeTier = normalizeModel({ id: "free/mystery" }, "native1api");
+    expect(freeTier!.pricingKnown).toBe(false);
+    expect(freeTier!.nonSla).toBe(true);
+  });
+
+  it("treats -1 sentinels as non-SLA with unknown pricing", () => {
+    const model = normalizeModel(
+      { id: "m", pricing: { input_per_million: -1, output_per_million: -1 } },
+      "native1api",
+    );
+    expect(model!.nonSla).toBe(true);
+    expect(model!.pricingKnown).toBe(false);
+    expect(model!.inputUsdPerMtok).toBeNull();
+    expect(model!.outputUsdPerMtok).toBeNull();
+  });
+
+  it("treats a missing input or output price as pricing unknown", () => {
+    const model = normalizeModel(
+      { id: "m", pricing: { input_per_million: 2 } },
+      "native1api",
+    );
+    expect(model!.pricingKnown).toBe(false);
+    expect(model!.inputUsdPerMtok).toBeNull();
+    expect(model!.outputUsdPerMtok).toBeNull();
+  });
+
+  it("honors an explicit non_sla flag and accepts a top-level array", () => {
+    const catalog = normalizeCatalog(
+      [{ id: "a", non_sla: true }, { id: "b" }],
+      "cometapi",
+      1,
+    );
+    expect(catalog.models.map((m) => m.modelId)).toEqual(["a", "b"]);
+    expect(catalog.models[0]!.nonSla).toBe(true);
+    expect(catalog.models[1]!.nonSla).toBe(false);
+  });
+
+  it("skips entries without an id and drops duplicate ids (first wins)", () => {
+    const catalog = normalizeCatalog(
+      {
+        models: [
+          { id: "a" },
+          { id: "a", display_name: "Second" },
+          { display_name: "No id" },
+          null,
+          "bad",
+        ],
+      },
+      "native1api",
+      1,
+    );
+    expect(catalog.models).toHaveLength(1);
+    expect(catalog.models[0]!.displayName).toBe("a");
+  });
+
+  it("returns an empty list for unusable payloads", () => {
+    expect(normalizeCatalog(null, "native1api", 1).models).toEqual([]);
+    expect(normalizeCatalog({ data: "nope" }, "native1api", 1).models).toEqual([]);
+    expect(normalizeModel(42, "native1api")).toBeNull();
+  });
+});
+
+describe("provider rule overrides", () => {
+  it("has no overrides before the live catalog is seeded", () => {
+    expect(getProviderRuleOverride("native1api", "any-model")).toBeNull();
+    expect(getProviderRuleOverride("cometapi", "any-model")).toBeNull();
+  });
+});
