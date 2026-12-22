@@ -1,0 +1,50 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "ci-primary-aetherius",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ci-primary-db",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CONFIG_KV",
+      "id": "00000000000000000000000000000000"
+    },
+    {
+      "binding": "CACHE_KV",
+      "id": "11111111111111111111111111111111"
+    }
+  ],
+  "queues": {
+    "producers": [{ "binding": "EVENTS", "queue": "ci-primary-events" }]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CONTROL",
+        "class_name": "ControlPlane",
+        "script_name": "ci-primary-state"
+      },
+      {
+        "name": "WORKSPACE",
+        "class_name": "WorkspaceState",
+        "script_name": "ci-primary-state"
+      }
+    ]
+  },
+  "services": [
+    {
+      "binding": "VAULT",
+      "service": "ci-primary-vault",
+      "entrypoint": "VaultService"
+    }
+  ],
+  "tail_consumers": [{ "service": "ci-primary-tail" }]
+}
