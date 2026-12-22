@@ -80,6 +80,8 @@ Why we build it:
 | Logos | Owner supplied five variations (mark, stacked lockup, horizontal lockup, wordmark, wordmark with tagline "Built to Implode Inefficiency."). |
 | License | "All rights reserved, BotVibe AI LLC" (public to read, not open source), unless the owner changes it. |
 | Secondary stack | Manual switchover, separate data. Built only after primary is complete and smoke-tested. |
+| CometAPI link | Owner's affiliate link `https://www.cometapi.com/?ref=ciaiv1` is used for CometAPI sign-up links, with a visible affiliate disclosure. |
+| Provider logos | CometAPI and Native1API logos supplied by the owner for the dedicated gateway pages and related wording. Real files go in `assets/brand/providers/`. |
 | Next step after design | Write this design doc (no app code, no Cloudflare) until the owner approves and says "build". |
 
 ---
@@ -112,6 +114,8 @@ Why we build it:
 
 - **Native1API.com** (primary): OpenAI-compatible at `https://native1api.com/v1` (`/chat/completions`, `/responses`, `/models`). 50+ models (45 active catalog models) from Anthropic, OpenAI, Gemini, DeepSeek, xAI, Kimi, GLM, plus `free/*` models. Prepaid USD wallet, no idle monthly fee. Owned by BotVibe AI LLC.
 - **CometAPI.com** (backup): OpenAI-compatible at `https://api.cometapi.com/v1`. 500+ models including image, video, and audio. Console and API keys at `cometapi.com/console`.
+- **CometAPI sign-up link:** the owner's affiliate link `https://www.cometapi.com/?ref=ciaiv1`. Every CometAPI sign-up button on the site, docs, and console uses it. Links carry `rel="sponsored nofollow noopener"` and sit beside one clear line: "Affiliate link. We may earn a commission at no extra cost to you."
+- **Provider logos (owner supplied):** CometAPI — blue comet mark, and a horizontal wordmark with dark text designed for light backgrounds. Native1API — silver-blue "N" mark with circuit traces on dark, plus stacked and horizontal lockups on dark. Real files go in `assets/brand/providers/` before Phase 5.
 - Exact model lists, prices, and capabilities must come from live discovery. Never hardcode model IDs as facts.
 
 ### 4.4 Catalog data sources and unknown fields
@@ -642,13 +646,14 @@ The console calls the same backend functions through its own signed-in routes. I
 - Fonts: Archivo (headlines), Plus Jakarta Sans (body), JetBrains Mono (labels and code).
 - Logos: mark only → favicon, PWA icons (192, 512, maskable), loading mark, small badges. Stacked lockup → footer badge, share cards, docs cover. Horizontal lockup → top bar (mark alone on narrow phones). Wordmark with tagline → hero closing line, share cards. Tagline "Built to Implode Inefficiency." → secondary brand line and footer.
 - Tone: enterprise and direct. Bold headline with orange highlight, real proof, no hype. Internals stay in `/docs`.
+- **Provider logos:** CometAPI and Native1API logos from `assets/brand/providers/`. CometAPI's horizontal wordmark is dark text on white, so on our dark pages it sits on a light chip (or use a white-text version if supplied); the blue comet mark works alone on dark. Native1API's dark lockups sit directly on our dark backgrounds. Two supplied Native1API images carry a small yellow corner badge; crop it or use clean files unless that badge is intended brand.
 - Draft headline: "Stop Overpaying for AI. Cut Your API Bills Without Losing Quality." Promise: "Connect your own Native1API and CometAPI keys. Every request takes the fastest, lowest-cost lane, with automatic backup and real, public savings."
 
 **Pages**
 
 - `/` Home
-- `/native1api` Primary gateway page: main lane, every request first, run by BotVibe AI LLC, 50+ models (45 active) from Anthropic, OpenAI, Gemini, DeepSeek, xAI, Kimi, GLM and others, OpenAI-compatible at `native1api.com/v1`, prepaid USD wallet, no idle monthly fee, free-tier models, public status page; how CostImplodeAI uses it (auto tiers from its live catalog at Native1API prices, no markup from us); steps: create account, add funds, make key, paste in console, verify; links: sign-up, models, pricing, status, docs.
-- `/cometapi` Backup gateway page: safety net; used only when Native1API fails, is rate-limited, times out, or cools down; in Auto mode also covers explicit models Native1API does not list; 500+ models including image, video, and audio; `api.cometapi.com/v1`; steps: create account, make key, paste in console, verify. Both pages say: "Auto needs both keys. Sign up for both."
+- `/native1api` Primary gateway page: main lane, every request first, run by BotVibe AI LLC, 50+ models (45 active) from Anthropic, OpenAI, Gemini, DeepSeek, xAI, Kimi, GLM and others, OpenAI-compatible at `native1api.com/v1`, prepaid USD wallet, no idle monthly fee, free-tier models, public status page; how CostImplodeAI uses it (auto tiers from its live catalog at Native1API prices, no markup from us); steps: create account, add funds, make key, paste in console, verify; links: sign-up, models, pricing, status, docs. Uses the Native1API logo lockup from `assets/brand/providers/`. Native1API is the owner's own company, so no affiliate link.
+- `/cometapi` Backup gateway page: safety net; used only when Native1API fails, is rate-limited, times out, or cools down; in Auto mode also covers explicit models Native1API does not list; 500+ models including image, video, and audio; `api.cometapi.com/v1`; steps: create account, make key, paste in console, verify. Uses the CometAPI logo from `assets/brand/providers/`. Its sign-up button uses the owner's affiliate link `https://www.cometapi.com/?ref=ciaiv1` with `rel="sponsored nofollow noopener"` and the visible line "Affiliate link. We may earn a commission at no extra cost to you." Both pages say: "Auto needs both keys. Sign up for both."
 - `/pricing`: Free Dev $0 (25,000 requests/month), Pro Builder $29/month ($24 annual; 250,000 requests), Team Growth $149/month ($119 annual; 1.5M requests). BYOK: providers are paid directly; no token markup. Until billing exists: Free is live; paid buttons say "Billing opening soon" or link to contact. No dead checkout.
 - `/docs`: hub plus Quickstart, BYOK guide (plain story: private locker + smart post office), Gateways, Routing and switches, Caching, Limits and safety, API reference, Troubleshooting. Billing docs come with billing. Written in Markdown so each page can also be served as clean Markdown for AI agents.
 - `/privacy`, `/terms`: new drafts for this product; owner review before launch; not legal advice.
@@ -827,7 +832,7 @@ Saved in the repo as `docs/runbooks/first-deploy.md`.
 2. **Workers Paid:** confirm the account plan before Phase 3 (Tail Workers require it).
 3. **`ADMIN_TOKEN`:** save in Settings → Project settings → Secrets before Phase 3.
 4. **Provider keys (Phase 3B):** save `NATIVE1API_KEY` and `COMETAPI_KEY` in project Secrets to run Live smoke in Phase 3. Otherwise Phase 3 ends after Standby smoke (3A) and Live smoke runs in Phase 8 when keys are saved or entered. Never paste keys in chat.
-5. **Logo source files (before Phase 5):** add the logo variations to `assets/brand/` in the repo. SVG first; high-resolution PNG is fine. Phase 5 needs the real files for favicon, PWA icons, share cards, and accent-color sampling.
+5. **Logo source files (before Phase 5):** add the CostImplodeAI logo variations to `assets/brand/` and the CometAPI and Native1API logos to `assets/brand/providers/` in the repo. SVG first; high-resolution PNG is fine. Phase 5 needs the real files for favicon, PWA icons, share cards, provider pages, and accent-color sampling. Chat images cannot be used by the build.
 6. **Email (before Phase 7):** save `RESEND_API_KEY` in project Secrets. Confirm the operator email address(es) for `OPERATOR_EMAILS` (proposal: `michael@botvibe.ai`). Resend sending domain `mail.costimplodeai.com` records are new DNS records only.
 7. **Tier seed approval (before Live):** review and approve the seeded tier lists and provider overrides file from the first live catalog discovery.
 8. **Legal drafts:** review `/privacy` and `/terms` before launch (Phase 8).
@@ -850,3 +855,4 @@ Saved in the repo as `docs/runbooks/first-deploy.md`.
 - Catalog facts discovery does not return live in `packages/core/src/data/provider-rules.ts`. Unknown price leaves a model out of auto and out of the savings baseline; unknown cache rule leaves Level 3 passive.
 - Level 3 session identity: `x-ci-session-id` header, else a fingerprint of workspace + first system message + first user message. Reuse counts as expected after two sightings of the same fingerprint inside the cache window.
 - Public numbers include only workspaces with `public_stats_enabled = 1`. Smoke and test workspaces use `0`.
+- The CometAPI affiliate link lives in one content constant shared by the site, docs, and console sign-up buttons. It is never copied page by page. Links use `rel="sponsored nofollow noopener"` plus the visible disclosure line.
