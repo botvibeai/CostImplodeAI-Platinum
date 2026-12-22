@@ -1,0 +1,14 @@
+{
+  "name": "@ci/providers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Native1API (primary) and CometAPI (backup) endpoints, soft-error and rate-limit parsing",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "dependencies": {
+    "@ci/core": "0.0.0"
+  }
+}

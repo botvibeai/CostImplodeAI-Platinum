@@ -3,7 +3,8 @@
   "compilerOptions": {
     "types": ["node"],
     "paths": {
-      "@ci/core": ["./packages/core/src/index.ts"]
+      "@ci/core": ["./packages/core/src/index.ts"],
+      "@ci/providers": ["./packages/providers/src/index.ts"]
     }
   },
   "include": [
