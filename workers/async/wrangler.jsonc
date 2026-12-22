@@ -1,0 +1,32 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "ci-primary-async",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ci-primary-db",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "LOGS",
+      "bucket_name": "ci-primary-logs"
+    }
+  ],
+  "queues": {
+    "consumers": [
+      {
+        "queue": "ci-primary-events",
+        "max_batch_size": 50,
+        "max_batch_timeout": 5,
+        "max_retries": 5
+      }
+    ]
+  },
+  "tail_consumers": [{ "service": "ci-primary-tail" }]
+}

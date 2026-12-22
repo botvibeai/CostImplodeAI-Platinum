@@ -1,0 +1,32 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "ci-primary-vault",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "exports": {
+    "VaultService": { "type": "worker" }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ci-primary-db",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CONFIG_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "secrets_store_secrets": [
+    {
+      "binding": "VAULT_KEK",
+      "store_id": "00000000000000000000000000000000",
+      "secret_name": "ci-primary-vault-kek"
+    }
+  ],
+  "tail_consumers": [{ "service": "ci-primary-tail" }]
+}

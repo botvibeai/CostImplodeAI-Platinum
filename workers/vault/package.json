@@ -1,0 +1,20 @@
+{
+  "name": "@ci/worker-vault",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ci-primary-vault: encrypted provider key safe, key verification, catalog refresh",
+  "scripts": {
+    "dry-run": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "@ci/cf": "0.0.0",
+    "@ci/core": "0.0.0",
+    "@ci/providers": "0.0.0",
+    "hono": "^4.10.7"
+  },
+  "devDependencies": {
+    "@ci/testing": "0.0.0",
+    "wrangler": "^4.53.0"
+  }
+}

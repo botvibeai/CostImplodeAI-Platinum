@@ -1,0 +1,18 @@
+{
+  "name": "@ci/worker-state",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ci-primary-state: ControlPlane and WorkspaceState Durable Objects",
+  "scripts": {
+    "dry-run": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "@ci/cf": "0.0.0",
+    "@ci/core": "0.0.0"
+  },
+  "devDependencies": {
+    "@ci/testing": "0.0.0",
+    "wrangler": "^4.53.0"
+  }
+}

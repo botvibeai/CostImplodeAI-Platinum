@@ -1,0 +1,17 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "ci-primary-tail",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "analytics_engine_datasets": [
+    {
+      "binding": "METRICS",
+      "dataset": "ci_primary_metrics"
+    }
+  ],
+  "vars": {
+    "INGEST_URL": "https://api.costimplodeai.com/__internal/ingest"
+  }
+}
