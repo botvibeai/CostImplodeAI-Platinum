@@ -3,7 +3,8 @@
 // Usage:
 //   SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a
 //   SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3b
-//   (stage 3b also reads NATIVE1API_KEY and COMETAPI_KEY from the environment)
+//   (stage 3b also reads NATIVE1API_KEY/COMETAPI_KEY, or NATIVE1API_API_KEY/COMETAPI_API_KEY,
+//    from the environment)
 //
 // 3A = Standby smoke (no provider keys needed).
 // 3B = Live smoke (both provider keys saved; makes a few small live requests).
@@ -20,15 +21,15 @@ function flag(name, fallback) {
 const baseUrl = flag("base-url", "").replace(/\/+$/, "");
 const stage = flag("stage", "3a");
 const adminToken = process.env.SMOKE_ADMIN_TOKEN ?? "";
-const nativeKey = process.env.NATIVE1API_KEY ?? "";
-const cometKey = process.env.COMETAPI_KEY ?? "";
+const nativeKey = process.env.NATIVE1API_KEY || process.env.NATIVE1API_API_KEY || "";
+const cometKey = process.env.COMETAPI_KEY || process.env.COMETAPI_API_KEY || "";
 
 function usage() {
   console.error(
     "Usage: SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a|3b",
   );
   console.error(
-    "Stage 3b also needs NATIVE1API_KEY and COMETAPI_KEY in the environment (never as flags).",
+    "Stage 3b also needs both provider keys in the environment (NATIVE1API_KEY/COMETAPI_KEY or NATIVE1API_API_KEY/COMETAPI_API_KEY; never as flags).",
   );
 }
 
@@ -41,7 +42,9 @@ if (stage !== "3a" && stage !== "3b") {
   process.exit(2);
 }
 if (stage === "3b" && (!nativeKey || !cometKey)) {
-  console.error("Stage 3b needs NATIVE1API_KEY and COMETAPI_KEY in the environment.");
+  console.error(
+    "Stage 3b needs both provider keys in the environment: NATIVE1API_KEY (or NATIVE1API_API_KEY) and COMETAPI_KEY (or COMETAPI_API_KEY).",
+  );
   console.error(
     "Save both in Settings -> Project settings -> Secrets, then run again. Never pass keys as flags.",
   );

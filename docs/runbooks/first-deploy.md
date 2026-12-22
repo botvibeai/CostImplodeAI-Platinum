@@ -21,9 +21,11 @@ Zone: `costimplodeai.com`. Never use the other account ("Latenode").
 
 Run 3A only for the first Standby deploy, before real provider keys are saved.
 3A replaces the `smoke` workspace Native1API key with a fake key and expects
-empty catalogs, so it fails after 3B. Run 3B when `NATIVE1API_KEY` and
-`COMETAPI_KEY` are saved in Settings -> Project settings -> Secrets (or entered
-through the admin API at test time). Otherwise 3B moves to Phase 8.
+empty catalogs, so it fails after 3B. Run 3B when both provider keys are saved in
+Settings -> Project settings -> Secrets (the project Secrets are named
+`NATIVE1API_API_KEY` and `COMETAPI_API_KEY`; the script also accepts
+`NATIVE1API_KEY` and `COMETAPI_KEY`), or entered through the admin API at test
+time. Otherwise 3B moves to Phase 8.
 
 Live smoke uses one separate workspace named `smoke` with `public_stats_enabled = 0`.
 Smoke requests never count in public stats and never appear in the public feed.
@@ -163,12 +165,14 @@ reach R2.
 
 ## 6. 3B - Live smoke and `api.costimplodeai.com`
 
-Run this only when both `NATIVE1API_KEY` and `COMETAPI_KEY` are saved in Settings
--> Project settings -> Secrets, and the command environment has them as
-environment variables (`NATIVE1API_KEY`, `COMETAPI_KEY`). Never paste keys in
-chat or pass them as command flags. The Native1API wallet needs a small balance.
-The run makes four small non-streaming requests; the cache hit uses no provider
-tokens.
+Run this only when both provider keys are saved in Settings -> Project settings ->
+Secrets, and the command environment has them as environment variables. The
+script reads `NATIVE1API_KEY` / `COMETAPI_KEY`, or the project Secret names
+`NATIVE1API_API_KEY` / `COMETAPI_API_KEY`. Never paste keys in chat or pass them
+as command flags. The Native1API wallet needs a small balance, and
+`native1api.com` must allow API calls from Cloudflare Workers (no Cloudflare
+managed challenge on `/v1/*`). The run makes four small non-streaming requests;
+the cache hit uses no provider tokens.
 
 ### 6.1 Run 3B on the current address
 
@@ -276,6 +280,13 @@ then rerun 3B.
   only).
 - 3A smoke: 25/25 passed. Tail log objects observed in R2.
 - 3B checks are in `scripts/smoke.mjs` (`--stage 3b`) and section 6 of this
-  runbook. 3B has not run yet: provider keys are not saved.
+  runbook.
+- 3B attempted 2026-12-22 against the test address after both provider keys were
+  saved: 9 passed, 1 failed. CometAPI key verified with models; the Native1API
+  key check got HTTP 403 with a Cloudflare managed challenge page
+  (`cf-mitigated: challenge`) from `https://native1api.com/v1/models`. The run
+  stopped before flipping to Live. An unauthenticated `curl` to `native1api.com`
+  gets the same challenge, so the blocker is Native1API's Cloudflare settings,
+  not the key or the gate code.
 - `api.costimplodeai.com` is not attached. Tail and Gateway still use the
   `workers.dev` test address.
