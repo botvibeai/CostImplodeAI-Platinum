@@ -4,7 +4,10 @@
     "types": ["node"],
     "paths": {
       "@ci/core": ["./packages/core/src/index.ts"],
-      "@ci/providers": ["./packages/providers/src/index.ts"]
+      "@ci/providers": ["./packages/providers/src/index.ts"],
+      "@ci/cf": ["./packages/cf/src/index.ts"],
+      "@ci/testing": ["./packages/testing/src/index.ts"],
+      "@ci/db": ["./packages/db/src/index.ts"]
     }
   },
   "include": [
