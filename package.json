@@ -1,0 +1,32 @@
+{
+  "name": "costimplodeai-platinum",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CostImplodeAI Platinum — BYOK AI gateway with Native1API primary and CometAPI backup",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "packages/*",
+    "workers/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run lint && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}

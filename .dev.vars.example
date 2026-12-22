@@ -1,0 +1,12 @@
+# Local development only.
+# Copy this file to .dev.vars and fill in test values. Never commit real values.
+# In Cloudflare, real values are set as Worker secrets or in Secrets Store.
+
+# Master key for the Vault Worker (32 random bytes, base64). Local dev only.
+VAULT_KEK=
+
+# Operator token for /admin/* on the Gateway.
+ADMIN_TOKEN=
+
+# Shared secret between the Tail Worker and the Gateway ingest path.
+TAIL_INGEST_TOKEN=
