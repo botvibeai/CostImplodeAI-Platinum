@@ -7,9 +7,12 @@ send AI requests through one OpenAI-compatible endpoint. Native1API handles
 every request first. If it fails, is rate-limited, times out, or is cooling
 down, the request retries on CometAPI.
 
-> **Project status:** early, phased build. Phase 0 (repo foundations) is in
-> place. No deployable app exists in this repository yet. The full plan is in
-> the [design document](docs/superpowers/specs/2026-12-22-costimplodeai-platinum-design.md).
+> **Project status:** phased build. The six backend Workers (Phases 2-3) are
+> deployed on Cloudflare at `api.costimplodeai.com` in Standby. The operator
+> master switch is `force_cometapi_only`, so the gateway runs on CometAPI only
+> until Native1API is funded and healthy. Web, dashboard, and console Workers
+> (later phases) are not built yet. The full plan is in the
+> [design document](docs/superpowers/specs/2026-12-22-costimplodeai-platinum-design.md).
 
 ## Planned system
 
@@ -52,8 +55,8 @@ scripts/    provision, migrate, admin, deploy, smoke, clone-stack
 docs/       design, plans, architecture, runbooks, telemetry schema, decisions
 ```
 
-Only `packages/core` exists today. Other folders appear in the phase that
-needs them.
+`packages/` holds the shared logic, provider, DB, Cloudflare, and test helpers.
+`workers/` holds the six backend Workers; front-end Workers come in later phases.
 
 ## Getting started
 

@@ -170,7 +170,9 @@ export function normalizeModel(raw: unknown, provider: ProviderId): CatalogModel
   const isFree = pricingKnown && input === 0 && output === 0;
   const nonSla = isSentinel || isFree || modelId.startsWith("free/") || record.non_sla === true;
   const capabilities = readCapabilities(record);
-  if (isDecisionsProvider(record.provider)) capabilities.chat = false;
+  const modelType = typeof record.model_type === "string" ? record.model_type.trim().toLowerCase() : "";
+  const nonChatType = modelType !== "" && modelType !== "text" && modelType !== "chat";
+  if (isDecisionsProvider(record.provider) || nonChatType) capabilities.chat = false;
 
   return {
     provider,

@@ -44,11 +44,13 @@ export function chatCompletionsUrl(provider: ProviderId): string {
 
 /**
  * Documented public catalog URL with prices and context sizes, when the provider
- * has one. Native1API's `/v1/models` omits pricing, so discovery also reads this
- * endpoint (no key needed).
+ * has one. Both providers omit pricing on `/v1/models`, so discovery also reads
+ * this endpoint (no key needed).
  */
 export function publicCatalogUrl(provider: ProviderId): string | null {
-  return provider === "native1api" ? "https://native1api.com/api/public/models" : null;
+  if (provider === "native1api") return "https://native1api.com/api/public/models";
+  if (provider === "cometapi") return "https://api.cometapi.com/api/models";
+  return null;
 }
 
 export function providerAuthHeaders(apiKey: string, json = false): Record<string, string> {

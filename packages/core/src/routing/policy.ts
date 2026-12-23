@@ -1,3 +1,4 @@
+import { TIER_PREFERRED_SEEDS } from "../data/tier-seeds";
 import { CiError } from "../errors";
 import type {
   AutoTier,
@@ -186,8 +187,16 @@ export function planRoute(input: PlanRouteInput): RoutePlan {
     const score = input.promptScore ?? scorePrompt(input.prompt ?? { messages: [] });
     const tier = score.tier;
     const baselineModel = frontierReference(catalogs.native1api)?.modelId ?? null;
-    const primaryList = selectTierCandidates(tier, catalogs.native1api, input.preferred?.[tier]);
-    const backupList = selectTierCandidates(tier, catalogs.cometapi, input.preferred?.[tier]);
+    const primaryList = selectTierCandidates(
+      tier,
+      catalogs.native1api,
+      input.preferred?.[tier] ?? TIER_PREFERRED_SEEDS.native1api[tier],
+    );
+    const backupList = selectTierCandidates(
+      tier,
+      catalogs.cometapi,
+      input.preferred?.[tier] ?? TIER_PREFERRED_SEEDS.cometapi[tier],
+    );
     const candidates: RouteCandidate[] = [];
 
     if (mode === "native1api_only") {

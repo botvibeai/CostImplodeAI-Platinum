@@ -3,8 +3,9 @@
   "name": "ci-primary-gateway",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  // Phase 3A test address. Set to false and add the api.costimplodeai.com custom domain at 3B.
-  "workers_dev": true,
+  // Production API hostname only (Phase 3B attach).
+  "workers_dev": false,
+  "routes": [{ "pattern": "api.costimplodeai.com", "custom_domain": true }],
   "observability": { "enabled": true },
   "d1_databases": [
     {

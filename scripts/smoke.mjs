@@ -3,11 +3,13 @@
 // Usage:
 //   SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a
 //   SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3b
-//   (stage 3b also reads NATIVE1API_KEY/COMETAPI_KEY, or NATIVE1API_API_KEY/COMETAPI_API_KEY,
-//    from the environment)
+//   SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3b --lane cometapi
+//   (stage 3b reads NATIVE1API_KEY/COMETAPI_KEY, or NATIVE1API_API_KEY/COMETAPI_API_KEY,
+//    from the environment; --lane cometapi needs only the CometAPI key)
 //
 // 3A = Standby smoke (no provider keys needed).
 // 3B = Live smoke (both provider keys saved; makes a few small live requests).
+// 3B --lane cometapi = Live smoke for a CometAPI-only start (only the CometAPI key).
 // Reads secrets from environment variables only. Never prints tokens, provider
 // keys, or client keys.
 
@@ -20,16 +22,17 @@ function flag(name, fallback) {
 
 const baseUrl = flag("base-url", "").replace(/\/+$/, "");
 const stage = flag("stage", "3a");
+const lane = flag("lane", "auto");
 const adminToken = process.env.SMOKE_ADMIN_TOKEN ?? "";
 const nativeKey = process.env.NATIVE1API_KEY || process.env.NATIVE1API_API_KEY || "";
 const cometKey = process.env.COMETAPI_KEY || process.env.COMETAPI_API_KEY || "";
 
 function usage() {
   console.error(
-    "Usage: SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a|3b",
+    "Usage: SMOKE_ADMIN_TOKEN=... node scripts/smoke.mjs --base-url https://host --stage 3a|3b [--lane auto|cometapi]",
   );
   console.error(
-    "Stage 3b also needs both provider keys in the environment (NATIVE1API_KEY/COMETAPI_KEY or NATIVE1API_API_KEY/COMETAPI_API_KEY; never as flags).",
+    "Stage 3b needs both provider keys in the environment (NATIVE1API_KEY/COMETAPI_KEY or NATIVE1API_API_KEY/COMETAPI_API_KEY; never as flags). --lane cometapi needs only the CometAPI key.",
   );
 }
 
@@ -41,12 +44,18 @@ if (stage !== "3a" && stage !== "3b") {
   console.error(`Unsupported stage: ${stage}. Use 3a or 3b.`);
   process.exit(2);
 }
-if (stage === "3b" && (!nativeKey || !cometKey)) {
+if (lane !== "auto" && lane !== "cometapi") {
+  console.error(`Unsupported lane: ${lane}. Use auto or cometapi.`);
+  process.exit(2);
+}
+if (stage === "3b" && (lane === "cometapi" ? !cometKey : !nativeKey || !cometKey)) {
   console.error(
-    "Stage 3b needs both provider keys in the environment: NATIVE1API_KEY (or NATIVE1API_API_KEY) and COMETAPI_KEY (or COMETAPI_API_KEY).",
+    lane === "cometapi"
+      ? "Stage 3b --lane cometapi needs the CometAPI key in the environment: COMETAPI_KEY (or COMETAPI_API_KEY)."
+      : "Stage 3b needs both provider keys in the environment: NATIVE1API_KEY (or NATIVE1API_API_KEY) and COMETAPI_KEY (or COMETAPI_API_KEY).",
   );
   console.error(
-    "Save both in Settings -> Project settings -> Secrets, then run again. Never pass keys as flags.",
+    "Save the keys in Settings -> Project settings -> Secrets, then run again. Never pass keys as flags.",
   );
   process.exit(2);
 }
@@ -427,6 +436,7 @@ async function run() {
 // ---------------------------------------------------------------------------
 
 async function run3b() {
+  const cometOnly = lane === "cometapi";
   // Liveness and control preflight.
   const health = await call("GET", "/health");
   check(
@@ -443,13 +453,14 @@ async function run3b() {
     isRecord(control0.json) && isRecord(control0.json.control) ? control0.json.control : null;
   const initialLaunch =
     typeof initialControl?.launch_state === "string" ? initialControl.launch_state : "";
+  const allowedMaster = cometOnly ? ["normal", "force_cometapi_only"] : ["normal"];
   const controlOk =
     control0.status === 200 &&
     initialControl !== null &&
-    initialControl.master_mode === "normal" &&
+    allowedMaster.includes(initialControl.master_mode) &&
     (initialLaunch === "standby" || initialLaunch === "live");
   check(
-    "admin control is readable: master mode normal, launch is standby or live",
+    `admin control is readable: master mode ${cometOnly ? "normal or force_cometapi_only" : "normal"}, launch is standby or live`,
     controlOk,
     `status ${control0.status} control ${JSON.stringify(initialControl)}`,
   );
@@ -486,12 +497,15 @@ async function run3b() {
   const initialMode =
     typeof detail0.json.settings.mode === "string" ? detail0.json.settings.mode : "auto";
 
-  // Save and verify both provider keys (Vault encrypts; keys are never echoed).
+  // Save and verify the provider keys for this lane (Vault encrypts; keys are never echoed).
   let keysOk = true;
-  for (const [provider, apiKey] of [
-    ["native1api", nativeKey],
-    ["cometapi", cometKey],
-  ]) {
+  const providerKeys = cometOnly
+    ? [["cometapi", cometKey]]
+    : [
+        ["native1api", nativeKey],
+        ["cometapi", cometKey],
+      ];
+  for (const [provider, apiKey] of providerKeys) {
     const save = await call("PUT", `/admin/workspaces/${workspaceId}/providers/${provider}`, {
       auth: "admin",
       body: { api_key: apiKey },
@@ -526,12 +540,16 @@ async function run3b() {
   const catalogsLoaded =
     adminHealth.status === 200 &&
     ah.ok === true &&
-    ah.catalogs?.native1api?.loaded === true &&
-    ah.catalogs?.native1api?.models > 0 &&
-    ah.catalogs?.cometapi?.loaded === true &&
-    ah.catalogs?.cometapi?.models > 0;
+    (cometOnly
+      ? ah.catalogs?.cometapi?.loaded === true && ah.catalogs?.cometapi?.models > 0
+      : ah.catalogs?.native1api?.loaded === true &&
+        ah.catalogs?.native1api?.models > 0 &&
+        ah.catalogs?.cometapi?.loaded === true &&
+        ah.catalogs?.cometapi?.models > 0);
   check(
-    "admin health passes with both catalogs loaded",
+    cometOnly
+      ? "admin health passes with the CometAPI catalog loaded"
+      : "admin health passes with both catalogs loaded",
     catalogsLoaded,
     `status ${adminHealth.status} body ${adminHealth.text}`,
   );
@@ -558,13 +576,18 @@ async function run3b() {
     return;
   }
 
-  // Start from Auto so the first request must pick Native1API as the primary lane.
+  // Start from Auto (or CometAPI only) so the first request uses the lane under test.
+  const targetMode = cometOnly ? "cometapi_only" : "auto";
   const setAuto = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
     auth: "admin",
-    body: { mode: "auto" },
+    body: { mode: targetMode },
   });
-  const autoSet = setAuto.status === 200 && setAuto.json?.settings?.mode === "auto";
-  check("workspace mode is set to auto", autoSet, `status ${setAuto.status} body ${setAuto.text}`);
+  const autoSet = setAuto.status === 200 && setAuto.json?.settings?.mode === targetMode;
+  check(
+    `workspace mode is set to ${targetMode}`,
+    autoSet,
+    `status ${setAuto.status} body ${setAuto.text}`,
+  );
   if (!autoSet) {
     finish();
     return;
@@ -590,15 +613,24 @@ async function run3b() {
       // Gateway health and model list for the smoke workspace.
       const gw = await call("GET", "/v1/health/gateways", { token: clientKey });
       const lanes = gw.json?.lanes;
-      check(
-        "gateway health shows live, auto mode, and both lanes verified with models",
-        gw.status === 200 &&
+      const gwOk = cometOnly
+        ? gw.status === 200 &&
+          gw.json?.launch_state === "live" &&
+          gw.json?.effective_mode === "cometapi_only" &&
+          lanes?.cometapi?.key_status === "verified" &&
+          lanes?.cometapi?.models > 0
+        : gw.status === 200 &&
           gw.json?.launch_state === "live" &&
           gw.json?.effective_mode === "auto" &&
           lanes?.native1api?.key_status === "verified" &&
           lanes?.native1api?.models > 0 &&
           lanes?.cometapi?.key_status === "verified" &&
-          lanes?.cometapi?.models > 0,
+          lanes?.cometapi?.models > 0;
+      check(
+        cometOnly
+          ? "gateway health shows live, cometapi_only mode, and the CometAPI lane verified with models"
+          : "gateway health shows live, auto mode, and both lanes verified with models",
+        gwOk,
         `status ${gw.status} body ${gw.text}`,
       );
 
@@ -614,18 +646,23 @@ async function run3b() {
             isRecord(item) && item.id !== "aetherius/auto" && providersOf(item).includes(provider),
         );
       check(
-        "/v1/models lists aetherius/auto first, with models from both lanes",
+        cometOnly
+          ? "/v1/models lists aetherius/auto first, with models from the CometAPI lane only"
+          : "/v1/models lists aetherius/auto first, with models from both lanes",
         modelsRes.status === 200 &&
           modelsRes.json?.object === "list" &&
           modelItems[0]?.id === "aetherius/auto" &&
-          autoProviders.includes("native1api") &&
           autoProviders.includes("cometapi") &&
-          listingHas("native1api") &&
-          listingHas("cometapi"),
+          listingHas("cometapi") &&
+          (cometOnly
+            ? !autoProviders.includes("native1api") && !listingHas("native1api")
+            : autoProviders.includes("native1api") && listingHas("native1api")),
         `status ${modelsRes.status} body ${modelsRes.text.slice(0, 200)}`,
       );
 
-      // Real request 1: auto routes to Native1API primary; unique prompt stays out of old cache.
+      // Real request 1: auto routes on the lane under test; unique prompt stays out of old cache.
+      const liveProvider = cometOnly ? "cometapi" : "native1api";
+      const liveLane = cometOnly ? "backup" : "primary";
       const prompt1 = `Smoke test ${runStartedAt} ${nonce}. Reply with one word: pong.`;
       const body1 = {
         model: "aetherius/auto",
@@ -637,10 +674,12 @@ async function run3b() {
       const firstModel = first.headers.get("x-ci-model") ?? "";
       const firstContent = contentOf(first);
       check(
-        "live auto request is served by Native1API on the primary lane (cache miss)",
+        cometOnly
+          ? "live auto request is served by CometAPI on the backup lane (cache miss)"
+          : "live auto request is served by Native1API on the primary lane (cache miss)",
         first.status === 200 &&
-          first.headers.get("x-ci-provider") === "native1api" &&
-          first.headers.get("x-ci-lane") === "primary" &&
+          first.headers.get("x-ci-provider") === liveProvider &&
+          first.headers.get("x-ci-lane") === liveLane &&
           first.headers.get("x-ci-failover") === "0" &&
           first.headers.get("x-ci-cache") === "miss" &&
           ["economy", "balanced", "frontier"].includes(first.headers.get("x-ci-tier") ?? "") &&
@@ -651,10 +690,10 @@ async function run3b() {
       );
       if (firstId) {
         expectedEvents.push({
-          label: "primary request",
+          label: cometOnly ? "CometAPI request" : "primary request",
           requestId: firstId,
-          provider: "native1api",
-          lane: "primary",
+          provider: liveProvider,
+          lane: liveLane,
           cacheHit: false,
           cacheTier: 0,
           zeroCost: false,
@@ -669,7 +708,7 @@ async function run3b() {
         "identical repeat is a Level 1 cache hit with the same answer",
         second.status === 200 &&
           second.headers.get("x-ci-cache") === "hit" &&
-          second.headers.get("x-ci-provider") === "native1api" &&
+          second.headers.get("x-ci-provider") === liveProvider &&
           second.headers.get("x-ci-model") === firstModel &&
           secondContent.length > 0 &&
           secondContent === firstContent,
@@ -679,16 +718,15 @@ async function run3b() {
         expectedEvents.push({
           label: "cache hit",
           requestId: secondId,
-          provider: "native1api",
-          lane: "primary",
+          provider: liveProvider,
+          lane: liveLane,
           cacheHit: true,
           cacheTier: 1,
           zeroCost: true,
         });
       }
 
-      // Failover check (design 17.1): flip the workspace to cometapi_only and back.
-      // Use an explicit model on CometAPI: the first model when both lanes list it,
+      // Explicit CometAPI model check. Use the first model when both lanes list it,
       // else another model shared by both lists, else any listed CometAPI model.
       const cometModels = modelItems.filter(
         (item) =>
@@ -701,101 +739,143 @@ async function run3b() {
       const sharedWithNative = cometModels.filter((item) =>
         providersOf(item).includes("native1api"),
       );
+      const hasTierBand = (item) =>
+        isRecord(item) &&
+        Array.isArray(item.ci?.tier_band) &&
+        item.ci.tier_band.length > 0;
       const pickedComet =
+        (firstListing &&
+        providersOf(firstListing).includes("cometapi") &&
+        hasTierBand(firstListing)
+          ? firstListing
+          : null) ??
+        cometModels.find(hasTierBand) ??
+        cometModels.find((item) => isRecord(item.ci?.prices)) ??
         (firstListing && providersOf(firstListing).includes("cometapi") ? firstListing : null) ??
         sharedWithNative.find((item) => isRecord(item.ci?.prices)) ??
         sharedWithNative[0] ??
-        cometModels.find(
-          (item) => Array.isArray(item.ci?.tier_band) && item.ci.tier_band.length > 0,
-        ) ??
-        cometModels.find((item) => isRecord(item.ci?.prices)) ??
         cometModels[0] ??
         null;
       const cometModel = pickedComet ? pickedComet.id : "";
       check(
-        "failover check: a CometAPI model is listed in /v1/models",
+        `${cometOnly ? "CometAPI-only check" : "failover check"}: a CometAPI model is listed in /v1/models`,
         cometModel.length > 0,
         "no CometAPI models listed",
       );
 
-      const toComet = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
-        auth: "admin",
-        body: { mode: "cometapi_only" },
-      });
-      const cometModeOk =
-        toComet.status === 200 && toComet.json?.settings?.mode === "cometapi_only";
-      check(
-        "failover check: workspace mode flips to cometapi_only",
-        cometModeOk,
-        `status ${toComet.status} body ${toComet.text}`,
-      );
-      if (cometModeOk && cometModel) {
-        const prompt2 = `Smoke failover check ${runStartedAt} ${nonce}. Reply with one word: comet.`;
-        const backup = await call("POST", "/v1/chat/completions", {
-          token: clientKey,
-          body: { model: cometModel, messages: [{ role: "user", content: prompt2 }], max_tokens: 64 },
-        });
-        const backupId = backup.headers.get("x-request-id") ?? "";
-        check(
-          "failover check: cometapi_only request is served by CometAPI on the backup lane",
-          backup.status === 200 &&
-            backup.headers.get("x-ci-provider") === "cometapi" &&
-            backup.headers.get("x-ci-lane") === "backup" &&
-            backup.headers.get("x-ci-failover") === "0" &&
-            backup.headers.get("x-ci-cache") === "miss" &&
-            backup.headers.get("x-ci-model") === cometModel &&
-            contentOf(backup).trim().length > 0,
-          `status ${backup.status} provider ${backup.headers.get("x-ci-provider")} lane ${backup.headers.get("x-ci-lane")} cache ${backup.headers.get("x-ci-cache")} model ${cometModel} body ${backup.text}`,
-        );
-        if (backupId) {
-          expectedEvents.push({
-            label: "CometAPI-only request",
-            requestId: backupId,
-            provider: "cometapi",
-            lane: "backup",
-            cacheHit: false,
-            cacheTier: 0,
-            zeroCost: false,
+      if (cometOnly) {
+        // CometAPI-only start: no lane flip. Send one explicit CometAPI model request.
+        if (cometModel) {
+          const prompt2 = `Smoke CometAPI check ${runStartedAt} ${nonce}. Reply with one word: comet.`;
+          const backup = await call("POST", "/v1/chat/completions", {
+            token: clientKey,
+            body: { model: cometModel, messages: [{ role: "user", content: prompt2 }], max_tokens: 64 },
           });
+          const backupId = backup.headers.get("x-request-id") ?? "";
+          check(
+            "CometAPI-only check: explicit CometAPI model request is served by CometAPI on the backup lane",
+            backup.status === 200 &&
+              backup.headers.get("x-ci-provider") === "cometapi" &&
+              backup.headers.get("x-ci-lane") === "backup" &&
+              backup.headers.get("x-ci-failover") === "0" &&
+              backup.headers.get("x-ci-cache") === "miss" &&
+              backup.headers.get("x-ci-model") === cometModel &&
+              contentOf(backup).trim().length > 0,
+            `status ${backup.status} provider ${backup.headers.get("x-ci-provider")} lane ${backup.headers.get("x-ci-lane")} cache ${backup.headers.get("x-ci-cache")} model ${cometModel} body ${backup.text}`,
+          );
+          if (backupId) {
+            expectedEvents.push({
+              label: "explicit CometAPI model request",
+              requestId: backupId,
+              provider: "cometapi",
+              lane: "backup",
+              cacheHit: false,
+              cacheTier: 0,
+              zeroCost: false,
+            });
+          }
         }
-      }
-
-      const backToAuto = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
-        auth: "admin",
-        body: { mode: "auto" },
-      });
-      const autoModeOk = backToAuto.status === 200 && backToAuto.json?.settings?.mode === "auto";
-      check(
-        "failover check: workspace mode flips back to auto",
-        autoModeOk,
-        `status ${backToAuto.status} body ${backToAuto.text}`,
-      );
-      if (autoModeOk) {
-        const prompt3 = `Smoke back on primary ${runStartedAt} ${nonce}. Reply with one word: pong.`;
-        const again = await call("POST", "/v1/chat/completions", {
-          token: clientKey,
-          body: { model: "aetherius/auto", messages: [{ role: "user", content: prompt3 }], max_tokens: 64 },
+      } else {
+        // Failover check (design 17.1): flip the workspace to cometapi_only and back.
+        const toComet = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
+          auth: "admin",
+          body: { mode: "cometapi_only" },
         });
-        const againId = again.headers.get("x-request-id") ?? "";
+        const cometModeOk =
+          toComet.status === 200 && toComet.json?.settings?.mode === "cometapi_only";
         check(
-          "failover check: auto request after the flip back is served by Native1API again",
-          again.status === 200 &&
-            again.headers.get("x-ci-provider") === "native1api" &&
-            again.headers.get("x-ci-lane") === "primary" &&
-            again.headers.get("x-ci-cache") === "miss" &&
-            contentOf(again).trim().length > 0,
-          `status ${again.status} provider ${again.headers.get("x-ci-provider")} lane ${again.headers.get("x-ci-lane")} cache ${again.headers.get("x-ci-cache")} body ${again.text}`,
+          "failover check: workspace mode flips to cometapi_only",
+          cometModeOk,
+          `status ${toComet.status} body ${toComet.text}`,
         );
-        if (againId) {
-          expectedEvents.push({
-            label: "auto request after flip back",
-            requestId: againId,
-            provider: "native1api",
-            lane: "primary",
-            cacheHit: false,
-            cacheTier: 0,
-            zeroCost: false,
+        if (cometModeOk && cometModel) {
+          const prompt2 = `Smoke failover check ${runStartedAt} ${nonce}. Reply with one word: comet.`;
+          const backup = await call("POST", "/v1/chat/completions", {
+            token: clientKey,
+            body: { model: cometModel, messages: [{ role: "user", content: prompt2 }], max_tokens: 64 },
           });
+          const backupId = backup.headers.get("x-request-id") ?? "";
+          check(
+            "failover check: cometapi_only request is served by CometAPI on the backup lane",
+            backup.status === 200 &&
+              backup.headers.get("x-ci-provider") === "cometapi" &&
+              backup.headers.get("x-ci-lane") === "backup" &&
+              backup.headers.get("x-ci-failover") === "0" &&
+              backup.headers.get("x-ci-cache") === "miss" &&
+              backup.headers.get("x-ci-model") === cometModel &&
+              contentOf(backup).trim().length > 0,
+            `status ${backup.status} provider ${backup.headers.get("x-ci-provider")} lane ${backup.headers.get("x-ci-lane")} cache ${backup.headers.get("x-ci-cache")} model ${cometModel} body ${backup.text}`,
+          );
+          if (backupId) {
+            expectedEvents.push({
+              label: "CometAPI-only request",
+              requestId: backupId,
+              provider: "cometapi",
+              lane: "backup",
+              cacheHit: false,
+              cacheTier: 0,
+              zeroCost: false,
+            });
+          }
+        }
+
+        const backToAuto = await call("POST", `/admin/workspaces/${workspaceId}/mode`, {
+          auth: "admin",
+          body: { mode: "auto" },
+        });
+        const autoModeOk = backToAuto.status === 200 && backToAuto.json?.settings?.mode === "auto";
+        check(
+          "failover check: workspace mode flips back to auto",
+          autoModeOk,
+          `status ${backToAuto.status} body ${backToAuto.text}`,
+        );
+        if (autoModeOk) {
+          const prompt3 = `Smoke back on primary ${runStartedAt} ${nonce}. Reply with one word: pong.`;
+          const again = await call("POST", "/v1/chat/completions", {
+            token: clientKey,
+            body: { model: "aetherius/auto", messages: [{ role: "user", content: prompt3 }], max_tokens: 64 },
+          });
+          const againId = again.headers.get("x-request-id") ?? "";
+          check(
+            "failover check: auto request after the flip back is served by Native1API again",
+            again.status === 200 &&
+              again.headers.get("x-ci-provider") === "native1api" &&
+              again.headers.get("x-ci-lane") === "primary" &&
+              again.headers.get("x-ci-cache") === "miss" &&
+              contentOf(again).trim().length > 0,
+            `status ${again.status} provider ${again.headers.get("x-ci-provider")} lane ${again.headers.get("x-ci-lane")} cache ${again.headers.get("x-ci-cache")} body ${again.text}`,
+          );
+          if (againId) {
+            expectedEvents.push({
+              label: "auto request after flip back",
+              requestId: againId,
+              provider: "native1api",
+              lane: "primary",
+              cacheHit: false,
+              cacheTier: 0,
+              zeroCost: false,
+            });
+          }
         }
       }
 
@@ -814,14 +894,23 @@ async function run3b() {
         `status ${stats.status} body ${stats.text}`,
       );
       const publicHealth = await call("GET", "/v1/public/health");
-      check(
-        "public health shows live and both lanes available with models",
-        publicHealth.status === 200 &&
+      const pubLanes = publicHealth.json?.lanes;
+      const pubHealthOk = cometOnly
+        ? publicHealth.status === 200 &&
           publicHealth.json?.launch_state === "live" &&
-          publicHealth.json?.lanes?.native1api?.available === true &&
-          publicHealth.json?.lanes?.native1api?.models > 0 &&
-          publicHealth.json?.lanes?.cometapi?.available === true &&
-          publicHealth.json?.lanes?.cometapi?.models > 0,
+          pubLanes?.cometapi?.available === true &&
+          pubLanes?.cometapi?.models > 0
+        : publicHealth.status === 200 &&
+          publicHealth.json?.launch_state === "live" &&
+          pubLanes?.native1api?.available === true &&
+          pubLanes?.native1api?.models > 0 &&
+          pubLanes?.cometapi?.available === true &&
+          pubLanes?.cometapi?.models > 0;
+      check(
+        cometOnly
+          ? "public health shows live and the CometAPI lane available with models"
+          : "public health shows live and both lanes available with models",
+        pubHealthOk,
         `status ${publicHealth.status} body ${publicHealth.text}`,
       );
     }

@@ -342,6 +342,66 @@ describe("planRoute with aetherius/auto", () => {
     ]);
   });
 
+  it("uses the CometAPI tier seeds when those models are in the live catalog", () => {
+    const seeded = [
+      m("gpt-5-nano", {
+        provider: "cometapi",
+        inputUsdPerMtok: 0.05,
+        outputUsdPerMtok: 0.4,
+        contextWindow: 400_000,
+      }),
+      m("mimo-v2.6-pro", {
+        provider: "cometapi",
+        inputUsdPerMtok: 0.435,
+        outputUsdPerMtok: 0.87,
+        contextWindow: 1_000_000,
+      }),
+      m("claude-haiku-4-5-20251001", {
+        provider: "cometapi",
+        inputUsdPerMtok: 1,
+        outputUsdPerMtok: 5,
+        contextWindow: 200_000,
+      }),
+      m("claude-opus-4-8", {
+        provider: "cometapi",
+        inputUsdPerMtok: 5,
+        outputUsdPerMtok: 25,
+        contextWindow: 1_000_000,
+      }),
+    ];
+    const seededCatalogs = { native1api: [], cometapi: seeded };
+    const economy = planRoute({
+      requestedModel: AUTO_MODEL,
+      mode: "cometapi_only",
+      keys: backupOnly,
+      catalogs: seededCatalogs,
+      prompt: hello,
+    });
+    expect(economy.candidates).toEqual([
+      { provider: "cometapi", model: "mimo-v2.6-pro", lane: "backup" },
+    ]);
+    const balanced = planRoute({
+      requestedModel: AUTO_MODEL,
+      mode: "cometapi_only",
+      keys: backupOnly,
+      catalogs: seededCatalogs,
+      promptScore: { score: 30, tier: "balanced", signals: {} as never },
+    });
+    expect(balanced.candidates).toEqual([
+      { provider: "cometapi", model: "claude-haiku-4-5-20251001", lane: "backup" },
+    ]);
+    const frontier = planRoute({
+      requestedModel: AUTO_MODEL,
+      mode: "cometapi_only",
+      keys: backupOnly,
+      catalogs: seededCatalogs,
+      promptScore: { score: 90, tier: "frontier", signals: {} as never },
+    });
+    expect(frontier.candidates).toEqual([
+      { provider: "cometapi", model: "claude-opus-4-8", lane: "backup" },
+    ]);
+  });
+
   it("uses a preferred model list when one is provided", () => {
     const plan = planRoute({
       requestedModel: AUTO_MODEL,

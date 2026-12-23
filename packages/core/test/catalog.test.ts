@@ -206,6 +206,44 @@ describe("normalizeCatalog", () => {
     expect(chat?.capabilities.chat).toBeUndefined();
   });
 
+  it("marks non-chat model types from the CometAPI public catalog as non-chat", () => {
+    const image = normalizeModel(
+      {
+        id: "flux-pro",
+        model_type: "image",
+        pricing: { input: 4, output: 24 },
+        context_length: "4K",
+      },
+      "cometapi",
+    );
+    expect(image?.capabilities.chat).toBe(false);
+    expect(image?.pricingKnown).toBe(true);
+    expect(image?.contextWindow).toBe(4_000);
+
+    const chat = normalizeModel(
+      {
+        id: "gpt-chat",
+        model_type: "chat",
+        pricing: { input: 0.1, output: 0.4 },
+        context_length: "1M",
+      },
+      "cometapi",
+    );
+    expect(chat?.capabilities.chat).toBeUndefined();
+
+    const text = normalizeModel(
+      {
+        id: "mimo",
+        model_type: "text",
+        pricing: { input: 0.435, output: 0.87 },
+        context_length: "1M",
+      },
+      "cometapi",
+    );
+    expect(text?.capabilities.chat).toBeUndefined();
+    expect(text?.contextWindow).toBe(1_000_000);
+  });
+
   it("returns an empty list for unusable payloads", () => {
     expect(normalizeCatalog(null, "native1api", 1).models).toEqual([]);
     expect(normalizeCatalog({ data: "nope" }, "native1api", 1).models).toEqual([]);

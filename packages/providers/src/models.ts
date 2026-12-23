@@ -17,14 +17,24 @@ function toRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * Copy pricing, context size, and display name from a provider's public
- * catalog into the `/v1/models` list. Only models already in the key's list
- * are kept; models without a public match stay as they are.
+ * Copy pricing, context size, display name, and model type from a provider's
+ * public catalog into the `/v1/models` list. Accepts `{ models: [...] }`
+ * (Native1API) and `{ data: [...] }` (CometAPI). Only models already in the
+ * key's list are kept; models without a public match stay as they are.
  */
 function mergePublicCatalog(body: unknown, publicBody: unknown): unknown {
   const list = toRecord(body);
-  const publicModels = toRecord(publicBody)?.models;
-  if (!list || !Array.isArray(list.data) || !Array.isArray(publicModels)) return body;
+  const publicRoot = toRecord(publicBody);
+  const publicModels = publicRoot
+    ? Array.isArray(publicRoot.models)
+      ? publicRoot.models
+      : Array.isArray(publicRoot.data)
+        ? publicRoot.data
+        : null
+    : Array.isArray(publicBody)
+      ? publicBody
+      : null;
+  if (!list || !Array.isArray(list.data) || !publicModels) return body;
 
   const details = new Map<string, Record<string, unknown>>();
   for (const item of publicModels) {
@@ -33,19 +43,30 @@ function mergePublicCatalog(body: unknown, publicBody: unknown): unknown {
   }
   if (details.size === 0) return body;
 
+  const metadataKeys = [
+    "name",
+    "contextWindow",
+    "context_length",
+    "inputDollarsPer1M",
+    "outputDollarsPer1M",
+    "pricing",
+    "model_type",
+    "features",
+    "provider",
+  ];
   const data = list.data.map((item) => {
     const record = toRecord(item);
     if (!record || typeof record.id !== "string") return item;
     const extra = details.get(record.id);
     if (!extra) return item;
-    return {
-      ...record,
-      name: record.name ?? extra.name,
-      contextWindow: extra.contextWindow,
-      inputDollarsPer1M: extra.inputDollarsPer1M,
-      outputDollarsPer1M: extra.outputDollarsPer1M,
-      ...(typeof extra.provider === "string" ? { provider: extra.provider } : {}),
-    };
+    const merged: Record<string, unknown> = { ...record };
+    for (const key of metadataKeys) {
+      const current = merged[key];
+      if ((current === undefined || current === null) && extra[key] !== undefined) {
+        merged[key] = extra[key];
+      }
+    }
+    return merged;
   });
   return { ...list, data };
 }

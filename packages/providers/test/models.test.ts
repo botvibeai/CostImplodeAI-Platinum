@@ -100,15 +100,74 @@ describe("listProviderModels", () => {
     expect(result).toEqual({ ok: true, status: 200, body: payload });
   });
 
-  it("does not call a public catalog for CometAPI", async () => {
-    const calls: string[] = [];
-    const fetchImpl: FetchLike = async (input) => {
-      calls.push(String(input));
-      return new Response(JSON.stringify({ data: [{ id: "m1" }] }), { status: 200 });
+  it("merges CometAPI public catalog prices, context, and model type into the model list", async () => {
+    const calls: Call[] = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push({ url: String(input), init });
+      if (String(input) === "https://api.cometapi.com/api/models") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                id: "m1",
+                name: "Model One",
+                provider: "OpenAI",
+                model_type: "text",
+                context_length: "1M",
+                pricing: { currency: "USD / M Tokens", input: 0.5, output: 2 },
+              },
+              {
+                id: "not-in-key-list",
+                name: "Other",
+                provider: "OpenAI",
+                model_type: "text",
+                context_length: "64K",
+                pricing: { input: 9, output: 9 },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ object: "list", data: [{ id: "m1" }, { id: "m2" }] }),
+        { status: 200 },
+      );
     };
+
     const result = await listProviderModels("cometapi", "test-key", fetchImpl);
     expect(result.ok).toBe(true);
-    expect(calls).toEqual(["https://api.cometapi.com/v1/models"]);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.body).toEqual({
+      object: "list",
+      data: [
+        {
+          id: "m1",
+          name: "Model One",
+          provider: "OpenAI",
+          model_type: "text",
+          context_length: "1M",
+          pricing: { currency: "USD / M Tokens", input: 0.5, output: 2 },
+        },
+        { id: "m2" },
+      ],
+    });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.cometapi.com/v1/models",
+      "https://api.cometapi.com/api/models",
+    ]);
+    expect(calls[1]!.init?.headers).toBeUndefined();
+  });
+
+  it("keeps the /v1/models list when the CometAPI public catalog fails", async () => {
+    const payload = { object: "list", data: [{ id: "m1" }] };
+    const fetchImpl: FetchLike = async (input) =>
+      String(input) === "https://api.cometapi.com/api/models"
+        ? new Response("nope", { status: 500 })
+        : new Response(JSON.stringify(payload), { status: 200 });
+    const result = await listProviderModels("cometapi", "test-key", fetchImpl);
+    expect(result).toEqual({ ok: true, status: 200, body: payload });
   });
 
   it("returns the error text on a non-2xx response", async () => {

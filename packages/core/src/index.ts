@@ -14,3 +14,4 @@ export * from "./routing/score";
 export * from "./routing/policy";
 export * from "./cache/exact";
 export * from "./data/provider-rules";
+export * from "./data/tier-seeds";

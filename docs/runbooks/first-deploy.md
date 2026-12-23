@@ -12,12 +12,12 @@ Zone: `costimplodeai.com`. Never use the other account ("Latenode").
 - **3A - Standby smoke (no provider keys needed):** health, admin auth, workspace
   and key creation, provider-key save path with a fake key (expected to fail
   verification), Standby refusal, public stats shape, CORS, ingest token.
-- **3B - Live smoke (needs both provider keys verified):** both keys saved and
-  verified on the `smoke` workspace, both catalogs loaded, a real
-  `aetherius/auto` request on Native1API, a Level 1 cache hit, a failover check
-  (workspace mode `cometapi_only` and back), request events in D1, public stats
-  shape, and no smoke data in the public feed. Attach `api.costimplodeai.com`
-  only after 3B passes.
+- **3B - Live smoke:** both keys saved and verified on the `smoke` workspace,
+  both catalogs loaded, a real `aetherius/auto` request on Native1API, a Level 1
+  cache hit, a failover check (workspace mode `cometapi_only` and back), request
+  events in D1, public stats shape, and no smoke data in the public feed. Attach
+  `api.costimplodeai.com` only after 3B passes. A CometAPI-only start uses
+  `--lane cometapi` (CometAPI key only; see 6.1).
 
 Run 3A only for the first Standby deploy, before real provider keys are saved.
 3A replaces the `smoke` workspace Native1API key with a fake key and expects
@@ -174,12 +174,25 @@ as command flags. The Native1API wallet needs a small balance, and
 managed challenge on `/v1/*`). The run makes four small non-streaming requests;
 the cache hit uses no provider tokens.
 
+Two flavors:
+
+- `--lane auto` (default): needs both keys; Native1API serves the primary lane.
+- `--lane cometapi`: CometAPI-only start; needs only the CometAPI key. Saves only
+  the CometAPI key, sets workspace mode `cometapi_only`, and accepts operator
+  master mode `normal` or `force_cometapi_only`. Makes three small non-streaming
+  requests (auto miss, cache hit, explicit CometAPI model); the cache hit uses no
+  provider tokens.
+
 ### 6.1 Run 3B on the current address
 
 ```sh
 set -a; . ./.dev.vars.phase3; set +a
+# Both lanes (Native1API primary), used once Native1API is funded and healthy:
 SMOKE_ADMIN_TOKEN="$ADMIN_TOKEN" npm run smoke -- \
-  --base-url https://ci-primary-gateway.michael-38d.workers.dev --stage 3b
+  --base-url https://api.costimplodeai.com --stage 3b
+# CometAPI-only start (used 2026-12-23 while Native1API is unavailable):
+SMOKE_ADMIN_TOKEN="$ADMIN_TOKEN" COMETAPI_API_KEY="$COMETAPI_API_KEY" npm run smoke -- \
+  --base-url https://api.costimplodeai.com --stage 3b --lane cometapi
 ```
 
 The script (`scripts/smoke.mjs --stage 3b`) runs these checks:
@@ -218,47 +231,69 @@ Expected: `3B smoke: N passed, 0 failed` and exit code 0. If a check fails while
 live, the script still restores launch state and workspace mode. Fix the cause,
 then rerun 3B.
 
+With `--lane cometapi` the checks differ in these places: control preflight allows
+master mode `normal` or `force_cometapi_only`; only the CometAPI key is saved;
+admin health and `/v1/health/gateways` need only the CometAPI catalog and lane;
+`/v1/models` must list CometAPI models only; workspace mode is set to
+`cometapi_only`; the auto request expects `x-ci-provider: cometapi` and
+`x-ci-lane: backup`; the failover flip is skipped and replaced by an explicit
+CometAPI model request; public health needs only the CometAPI lane; and the
+usage poll expects three events. Expected: `3B smoke: 28 passed, 0 failed`.
+
 ### 6.2 Operator checks after 3B passes
 
 - **Tail logs in R2:** list today's objects under `logs/YYYY/MM/DD/` in
   `ci-primary-logs` (UTC date). Open one and scan for key patterns (`ci_live_`,
-  `Bearer`, `sk-`). Expect zero matches.
+  `Bearer`, `sk-`). Expect zero matches. `wrangler r2 object` has no list
+  command in Wrangler 4.176; use an R2 binding or the S3 API to list.
 - **Public stats and feed:** `GET /v1/public/stats` and `GET /v1/public/feed`.
   The smoke workspace is excluded, so no smoke request appears there. When real
   public workspaces exist, only their requests appear.
-- **Workspace usage:** `GET /admin/workspaces/<smoke id>/usage` shows the four
-  smoke events and the workspace counters.
+- **Workspace usage:** `GET /admin/workspaces/<smoke id>/usage` shows the smoke
+  events (four with `--lane auto`, three with `--lane cometapi`) and the
+  workspace counters.
 
-### 6.3 Attach `api.costimplodeai.com` (after 6.1 passes and owner gives go)
+### 6.3 Attach `api.costimplodeai.com` (done 2026-12-23)
 
-1. In `workers/gateway/wrangler.jsonc`: set `"workers_dev": false` and add:
-
-   ```jsonc
-   "routes": [{ "pattern": "api.costimplodeai.com", "custom_domain": true }]
-   ```
-
-2. In `workers/tail/wrangler.jsonc`: set `INGEST_URL` to
+1. In `workers/gateway/wrangler.jsonc`: `"workers_dev": false` and
+   `"routes": [{ "pattern": "api.costimplodeai.com", "custom_domain": true }]`.
+2. In `workers/tail/wrangler.jsonc`: `INGEST_URL` is
    `https://api.costimplodeai.com/__internal/ingest`.
 3. Redeploy Tail, then Gateway:
 
    ```sh
+   export CLOUDFLARE_EMAIL="michael@botvibe.ai" CLOUDFLARE_API_KEY="$CLOUDFLARE_GLOBAL_KEY" CI=1
    npx wrangler deploy -c workers/tail/wrangler.jsonc
    npx wrangler deploy -c workers/gateway/wrangler.jsonc
    ```
 
-   This adds one new DNS record for `api.costimplodeai.com` and nothing else. Do
-   not touch the root or `www` records.
-4. Run 3B again against the new address:
-
-   ```sh
-   set -a; . ./.dev.vars.phase3; set +a
-   SMOKE_ADMIN_TOKEN="$ADMIN_TOKEN" npm run smoke -- \
-     --base-url https://api.costimplodeai.com --stage 3b
-   ```
-
-5. Confirm `https://api.costimplodeai.com/health` returns 200, Tail logs still
+   This adds one new proxied DNS record (`AAAA api.costimplodeai.com 100::`) and
+   nothing else. Do not touch the root or `www` records.
+4. Cloudflare Bot Fight Mode on the `costimplodeai.com` zone must be off:
+   `PUT /zones/<zone>/bot_management` with `{"fight_mode": false}`. Bot Fight
+   Mode cannot be skipped by WAF custom rules, and it challenged requests to the
+   new proxied `api` host (`cf-mitigated: challenge`, HTTP 403). The root A/AAAA
+   records are DNS-only to Google Frontend (`proxied: false`), and
+   `api.costimplodeai.com` is the only proxied record in the zone, so this does
+   not put the existing site behind Cloudflare.
+5. Run 3B again against the new address (`--lane auto` with both keys, or
+   `--lane cometapi` for a CometAPI-only start; see 6.1).
+6. Confirm `https://api.costimplodeai.com/health` returns 200, Tail logs still
    land in R2, and `GET /v1/public/stats` works on the new address. Confirm the
    root and `www` records are unchanged. Do not run 3A on this stack again.
+
+### 6.4 Run on CometAPI only, then switch back to Native1API
+
+- CometAPI-only start (launch stays `standby` until the owner flips it):
+  `POST /admin/control/master-mode` with `{"master_mode":"force_cometapi_only"}`.
+  Customers still need a CometAPI key. Workspaces with only a Native1API key get
+  `backup_key_missing` while this master mode is on.
+- Back to Native1API when it is funded and healthy:
+  `POST /admin/control/master-mode` with `{"master_mode":"normal"}`, then run 3B
+  with `--lane auto` on `https://api.costimplodeai.com`. If it fails, set
+  `force_cometapi_only` again.
+- Tiers: CometAPI auto-tier seeds are in `packages/core/src/data/tier-seeds.ts`.
+  Review them before launch is flipped to `live`.
 
 ## Rollback
 
@@ -267,7 +302,7 @@ then rerun 3B.
 - Or redeploy the previous Worker version (`npx wrangler rollback -c workers/<w>/wrangler.jsonc`).
 - Do not delete resources as a rollback step.
 
-## Verified state (2026-12-22)
+## Verified state (2026-12-22 and 2026-12-23)
 
 - Workers Paid active ($5/month).
 - R2 activated (`R2_PAID`, $0 base, 10 GB/month free tier); bucket `ci-primary-logs`
@@ -308,3 +343,28 @@ then rerun 3B.
   (`tokens_remaining: 10000000`); free `free/*` models work, but paid models need
   a USD wallet balance. 3B stays blocked until Native1API has a small USD
   balance. Launch state is restored to Standby and workspace mode is `auto`.
+- 2026-12-23: CometAPI-only start enabled while Native1API is unavailable.
+  - Catalog discovery now merges CometAPI's public catalog
+    `https://api.cometapi.com/api/models` (prices, context, `model_type`) into
+    `/v1/models`, and marks non-text/chat model types as non-chat (same as the
+    Jev Group rule). CometAPI auto tiers use seeded preferred models in
+    `packages/core/src/data/tier-seeds.ts`, because price-band picks chose
+    models that spent a tiny token budget on reasoning or returned HTTP 503.
+  - All 246 tests pass. Vault (`09e02ffd`), Aetherius (`89d92d81`), and Gateway
+    (`6b9bc4e5`) redeployed.
+  - 3B `--lane cometapi` on the test address: 28 passed, 0 failed.
+  - Master mode set to `force_cometapi_only`; launch stays `standby`.
+  - `api.costimplodeai.com` attached: Gateway custom domain, `workers_dev: false`,
+    Tail `INGEST_URL` updated. DNS diff: only `AAAA api.costimplodeai.com 100::`
+    added (proxied); root A/AAAA and all other records unchanged.
+  - `costimplodeai.com` zone Bot Fight Mode set to off (`fight_mode: false`)
+    because it challenged `/health` and API clients on the new API host. The `api`
+    host was the only proxied record in the zone.
+  - 3B `--lane cometapi` on `https://api.costimplodeai.com`: 28 passed, 0 failed.
+  - Operator checks: `/v1/public/stats` all-time 0 requests (smoke excluded),
+    `/v1/public/feed` 0 items, smoke workspace usage shows the CometAPI events
+    ($0.000166 spent today), R2 `logs/2026/12/23/` objects exist and the opened
+    sample had 0 matches for `ci_live_`, `Bearer`, `sk-`.
+  - Open: owner review of the CometAPI tier seeds; Native1API top-up and repair
+    before master mode returns to `normal` and 3B `--lane auto` is rerun; launch
+    flip to `live` waits for owner go.
