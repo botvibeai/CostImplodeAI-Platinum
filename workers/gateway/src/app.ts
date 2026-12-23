@@ -82,10 +82,6 @@ interface ModelListing {
     capabilities: ModelCapabilities;
     tier_band: AutoTier[];
     non_sla: boolean;
-    /** Free-pool weight (free models only). Paid models have no weight. */
-    free_weight: number | null;
-    subscription_weight: number | null;
-    free_daily: boolean | null;
   };
 }
 
@@ -194,9 +190,6 @@ function buildModels(
       capabilities: { tools: true, structuredOutput: true, reasoning: true, vision: false },
       tier_band: [...TIERS],
       non_sla: false,
-      free_weight: null,
-      subscription_weight: null,
-      free_daily: null,
     },
   };
 
@@ -239,9 +232,6 @@ function buildModels(
           capabilities: model.capabilities,
           tier_band: tierBand,
           non_sla: model.nonSla,
-          free_weight: model.freeWeight ?? null,
-          subscription_weight: model.subscriptionWeight ?? null,
-          free_daily: model.freeDaily ?? null,
         },
       };
       seen.set(model.modelId, listing);

@@ -12,8 +12,6 @@ import {
   type AdmitInput,
   type AdmitResult,
   type CooldownView,
-  type FreeAdmitResult,
-  type FreeUsage,
   type SettingsPatch,
   type WorkspaceCounters,
   type WorkspaceSettings,
@@ -80,17 +78,6 @@ export class WorkspaceState extends DurableObject<StateEnv> {
 
   async recordSpend(input: { now: number; costUsd: number }): Promise<RpcResult<WorkspaceCounters>> {
     return rpcCall(() => this.core().recordSpend(input));
-  }
-
-  async admitFreeRequest(input: { now: number }): Promise<RpcResult<FreeAdmitResult>> {
-    return rpcCall(() => this.core().admitFreeRequest(input));
-  }
-
-  async noteFreeRateLimit(input: {
-    now: number;
-    retryAfterSeconds?: number | null;
-  }): Promise<RpcResult<FreeUsage>> {
-    return rpcCall(() => this.core().noteFreeRateLimit(input));
   }
 
   async noteFailure(input: {

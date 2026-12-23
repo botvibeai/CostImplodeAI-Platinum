@@ -325,28 +325,3 @@ describe("WorkspaceStateCore cooldowns", () => {
     expect((await core.getCooldowns({ now: T0 })).cometapi.cooling).toBe(false);
   });
 });
-
-describe("WorkspaceStateCore free-model budget", () => {
-  it("allows 15 free requests per minute, then blocks with a retry hint until the next minute", async () => {
-    const core = new WorkspaceStateCore("ws_free", createMemoryDoStorage().storage, () => T0);
-    for (let i = 0; i < 15; i++) {
-      expect(await core.admitFreeRequest({ now: T0 + i })).toEqual({ allowed: true });
-    }
-    const blocked = await core.admitFreeRequest({ now: T0 + 20 });
-    expect(blocked.allowed).toBe(false);
-    if (blocked.allowed) throw new Error("expected blocked");
-    expect(blocked.reason).toBe("rpm");
-    expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
-    expect(await core.admitFreeRequest({ now: T0 + 60_000 })).toEqual({ allowed: true });
-  });
-
-  it("pauses free after an upstream 429 without touching provider cooldowns", async () => {
-    const core = new WorkspaceStateCore("ws_free", createMemoryDoStorage().storage, () => T0);
-    await core.admitFreeRequest({ now: T0 });
-    await core.noteFreeRateLimit({ now: T0, retryAfterSeconds: 30 });
-    const blocked = await core.admitFreeRequest({ now: T0 + 1_000 });
-    expect(blocked).toMatchObject({ allowed: false, reason: "cooldown", retryAfterSeconds: 29 });
-    expect(await core.admitFreeRequest({ now: T0 + 31_000 })).toEqual({ allowed: true });
-    expect((await core.getCooldowns({ now: T0 + 31_000 })).native1api.cooling).toBe(false);
-  });
-});

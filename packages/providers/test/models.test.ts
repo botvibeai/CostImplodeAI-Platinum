@@ -27,13 +27,11 @@ describe("listProviderModels", () => {
     };
     const result = await listProviderModels("native1api", "test-key", fetchImpl);
     expect(result).toEqual({ ok: true, status: 200, body: payload });
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(2);
     expect(calls[0]!.url).toBe("https://native1api.com/v1/models");
     expect(calls[0]!.init?.method).toBe("GET");
     expect(calls[0]!.init?.headers).toEqual({ Authorization: "Bearer test-key" });
     expect(calls[1]!.url).toBe("https://native1api.com/api/public/models");
-    expect(calls[2]!.url).toBe("https://api.apinex.bond/api/public/models");
-    expect(calls[2]!.init?.headers).toBeUndefined();
   });
 
   it("merges Native1API public catalog prices and context into the model list", async () => {
@@ -87,57 +85,9 @@ describe("listProviderModels", () => {
         { id: "m2" },
       ],
     });
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(2);
     expect(calls[1]!.url).toBe("https://native1api.com/api/public/models");
     expect(calls[1]!.init?.headers).toBeUndefined();
-    expect(calls[2]!.url).toBe("https://api.apinex.bond/api/public/models");
-  });
-
-  it("copies free-model weights from the APInex supply catalog onto Native1API free models only", async () => {
-    const fetchImpl: FetchLike = async (input) => {
-      const url = String(input);
-      if (url === "https://native1api.com/v1/models") {
-        return new Response(JSON.stringify({ object: "list", data: [{ id: "free/a" }, { id: "paid-b" }] }), { status: 200 });
-      }
-      if (url === "https://native1api.com/api/public/models") {
-        return new Response(
-          JSON.stringify({
-            models: [
-              { id: "free/a", provider: "Free", inputDollarsPer1M: 0, outputDollarsPer1M: 0, contextWindow: "1M", weight: null, levelWeight: true },
-              { id: "paid-b", provider: "DeepSeek", inputDollarsPer1M: 0.25, outputDollarsPer1M: 0.25, contextWindow: "1M" },
-            ],
-          }),
-          { status: 200 },
-        );
-      }
-      if (url === "https://api.apinex.bond/api/public/models") {
-        return new Response(
-          JSON.stringify({
-            models: [
-              { id: "free/a", weight: 4, subscriptionWeight: 3, allowFree: true },
-              { id: "paid-b", weight: 2, subscriptionWeight: 2, allowFree: true },
-            ],
-          }),
-          { status: 200 },
-        );
-      }
-      throw new Error(`unexpected url ${url}`);
-    };
-    const result = await listProviderModels("native1api", "test-key", fetchImpl);
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("expected success");
-    const body = result.body as { data: Array<Record<string, unknown>> };
-    expect(body.data[0]).toMatchObject({
-      id: "free/a",
-      weight: 4,
-      subscriptionWeight: 3,
-      allowFree: true,
-      contextWindow: "1M",
-    });
-    // Paid models have no weight; supply weights are never copied onto them.
-    expect(body.data[1]).toMatchObject({ id: "paid-b", contextWindow: "1M" });
-    expect(body.data[1]!.weight).toBeUndefined();
-    expect(body.data[1]!.allowFree).toBeUndefined();
   });
 
   it("keeps the /v1/models list when the Native1API public catalog fails", async () => {

@@ -99,9 +99,6 @@ describe("VaultCore.saveProviderKey", () => {
       if (String(input) === "https://native1api.com/api/public/models") {
         return jsonResponse({ models: [] });
       }
-      if (String(input) === "https://api.apinex.bond/api/public/models") {
-        return jsonResponse({ models: [] });
-      }
       expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer n1-secret-key-1234");
       return jsonResponse(MODELS_BODY);
     };
@@ -121,7 +118,6 @@ describe("VaultCore.saveProviderKey", () => {
     expect(calls).toEqual([
       "https://native1api.com/v1/models",
       "https://native1api.com/api/public/models",
-      "https://api.apinex.bond/api/public/models",
     ]);
 
     const row = await db

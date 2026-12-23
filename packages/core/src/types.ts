@@ -32,17 +32,9 @@ export interface CatalogModel {
   contextWindow: number | null;
   maxOutput: number | null;
   capabilities: ModelCapabilities;
-  /** True for $0 free models, -1 sentinels, and explicit non-SLA lanes. Paid auto tiers never pick them. */
+  /** True for $0 free models, -1 sentinels, and explicit non-SLA lanes. Never auto-routed. */
   nonSla: boolean;
   pricingKnown: boolean;
-  /** Free-pool weight. Free models only: paid models have no weight. A request spends input+output times this. */
-  freeWeight?: number | null;
-  /** Separate subscription-pool weight when the provider publishes one. */
-  subscriptionWeight?: number | null;
-  /** Free models: true = daily free allowance, false = subscription only, null = not stated. */
-  freeDaily?: boolean | null;
-  /** Provider modality (text, image, video, voice, decision) when stated. */
-  modality?: string | null;
 }
 
 export interface ModelCatalog {

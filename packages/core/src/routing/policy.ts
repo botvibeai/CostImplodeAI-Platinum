@@ -136,35 +136,6 @@ export function selectTierCandidates(
   return sorted.slice(start, end);
 }
 
-/**
- * Free models that can go in an auto route: chat-capable, daily-free, with a
- * known pool weight and enough context. Paid models have no weight and never
- * match. A weight-2 model gives twice the real tokens of a weight-4 model.
- */
-export function isFreeAutoEligible(model: CatalogModel): boolean {
-  return (
-    (model.nonSla || model.modelId.startsWith("free/")) &&
-    model.capabilities.chat !== false &&
-    model.freeDaily !== false &&
-    typeof model.freeWeight === "number" &&
-    model.freeWeight > 0 &&
-    model.contextWindow !== null
-  );
-}
-
-/** Free auto picks for one tier: lowest weight first, then largest context, then model id. */
-export function selectFreeCandidates(tier: AutoTier, catalog: CatalogModel[]): CatalogModel[] {
-  const rule = AUTO_TIER_RULES[tier];
-  return catalog
-    .filter((model) => isFreeAutoEligible(model) && (model.contextWindow ?? 0) >= rule.minContext)
-    .sort(
-      (a, b) =>
-        (a.freeWeight ?? 0) - (b.freeWeight ?? 0) ||
-        (b.contextWindow ?? 0) - (a.contextWindow ?? 0) ||
-        a.modelId.localeCompare(b.modelId),
-    );
-}
-
 export interface RouteCandidate {
   provider: ProviderId;
   model: string;
@@ -176,7 +147,7 @@ export interface RoutePlan {
   tier: AutoTier | null;
   /** Model used for the savings baseline, or null when no baseline exists yet. */
   baselineModel: string | null;
-  /** Ordered attempts. Up to 3 in Auto (free pick, primary, backup); up to 2 in a forced lane (free pick, paid pick). */
+  /** Ordered attempts. Max 2 in Auto, always 1 in a forced mode. */
   candidates: RouteCandidate[];
 }
 
@@ -235,20 +206,14 @@ export function planRoute(input: PlanRouteInput): RoutePlan {
           "Connect your Native1API key to use aetherius/auto on the Native1API-only gateway.",
         );
       }
-      const freePick = selectFreeCandidates(tier, catalogs.native1api)[0];
-      if (freePick) {
-        candidates.push({ provider: "native1api", model: freePick.modelId, lane: "primary" });
-      }
       const pick = primaryList[0];
-      if (pick) {
-        candidates.push({ provider: "native1api", model: pick.modelId, lane: "primary" });
-      }
-      if (candidates.length === 0) {
+      if (!pick) {
         throw new CiError(
           "no_candidates",
           `No usable Native1API model is available for the ${tier} tier.`,
         );
       }
+      candidates.push({ provider: "native1api", model: pick.modelId, lane: "primary" });
     } else if (mode === "cometapi_only") {
       if (!keys.cometapi) {
         throw new CiError(
@@ -256,48 +221,15 @@ export function planRoute(input: PlanRouteInput): RoutePlan {
           "Connect your CometAPI backup key to use aetherius/auto on the CometAPI-only gateway.",
         );
       }
-      const freePick = selectFreeCandidates(tier, catalogs.cometapi)[0];
-      if (freePick) {
-        candidates.push({ provider: "cometapi", model: freePick.modelId, lane: "backup" });
-      }
       const pick = backupList[0];
-      if (pick) {
-        candidates.push({ provider: "cometapi", model: pick.modelId, lane: "backup" });
-      }
-      if (candidates.length === 0) {
+      if (!pick) {
         throw new CiError(
           "no_candidates",
           `No usable CometAPI model is available for the ${tier} tier.`,
         );
       }
+      candidates.push({ provider: "cometapi", model: pick.modelId, lane: "backup" });
     } else {
-      // Free first: if a free model fits the tier and the job, use it. Lowest weight wins.
-      const freeOptions: Array<{ provider: ProviderId; model: CatalogModel }> = [];
-      if (keys.native1api && !cooling.native1api) {
-        for (const model of selectFreeCandidates(tier, catalogs.native1api)) {
-          freeOptions.push({ provider: "native1api", model });
-        }
-      }
-      if (keys.cometapi && !cooling.cometapi) {
-        for (const model of selectFreeCandidates(tier, catalogs.cometapi)) {
-          freeOptions.push({ provider: "cometapi", model });
-        }
-      }
-      freeOptions.sort(
-        (a, b) =>
-          (a.model.freeWeight ?? 0) - (b.model.freeWeight ?? 0) ||
-          LANE_ORDER.auto.indexOf(a.provider) - LANE_ORDER.auto.indexOf(b.provider) ||
-          a.model.modelId.localeCompare(b.model.modelId),
-      );
-      const freePick = freeOptions[0];
-      if (freePick) {
-        candidates.push({
-          provider: freePick.provider,
-          model: freePick.model.modelId,
-          lane: LANE_FOR_PROVIDER[freePick.provider],
-        });
-      }
-
       const primary = keys.native1api && !cooling.native1api ? primaryList[0] : undefined;
       if (primary) {
         candidates.push({ provider: "native1api", model: primary.modelId, lane: "primary" });

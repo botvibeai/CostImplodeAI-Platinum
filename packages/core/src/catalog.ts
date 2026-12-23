@@ -22,7 +22,6 @@ const INPUT_PRICE_KEYS = [
   "input",
   "prompt",
   "inputDollarsPer1M",
-  "dollarsPer1M",
 ];
 const OUTPUT_PRICE_KEYS = [
   "output_per_million",
@@ -143,13 +142,13 @@ function readCapabilities(record: Record<string, unknown>): ModelCapabilities {
     return names.some((name) => features.includes(name) || params.includes(name));
   };
   return {
-    tools: has(["tools", "tool_calling", "function_calling"], ["tools", "supports_tools", "supportsTools"]),
+    tools: has(["tools", "tool_calling", "function_calling"], ["tools", "supports_tools"]),
     structuredOutput: has(
       ["structured_output", "structured_outputs", "json_schema", "response_format"],
       ["structured_output", "structured_outputs", "supports_structured_output"],
     ),
     reasoning: has(["reasoning", "thinking"], ["reasoning", "supports_reasoning"]),
-    vision: has(["vision", "image_input", "images"], ["vision", "supports_vision", "supportsVision"]),
+    vision: has(["vision", "image_input", "images"], ["vision", "supports_vision"]),
   };
 }
 
@@ -172,23 +171,8 @@ export function normalizeModel(raw: unknown, provider: ProviderId): CatalogModel
   const nonSla = isSentinel || isFree || modelId.startsWith("free/") || record.non_sla === true;
   const capabilities = readCapabilities(record);
   const modelType = typeof record.model_type === "string" ? record.model_type.trim().toLowerCase() : "";
-  const modalityRaw = pickString(record, ["modality", "model_type"]);
-  const modality = modalityRaw ? modalityRaw.toLowerCase() : null;
-  const nonChatModality = modality !== null && modality !== "text" && modality !== "chat";
   const nonChatType = modelType !== "" && modelType !== "text" && modelType !== "chat";
-  // Decisions-only models (Jev Group and their free/ aliases) reject chat completions.
-  const decisionsId = /(^|\/)(drex|jev)-/i.test(modelId) || /-decisions$/i.test(modelId);
-  if (isDecisionsProvider(record.provider) || nonChatType || nonChatModality || decisionsId) {
-    capabilities.chat = false;
-  }
-
-  // Free models carry a pool weight; paid models have none even when the field is present.
-  const freeLike = !isSentinel && (isFree || modelId.startsWith("free/") || record.levelWeight === true);
-  const weight = toNumber(record.weight);
-  const subWeight = toNumber(record.subscriptionWeight);
-  const freeWeight = freeLike && weight !== null && weight > 0 ? weight : null;
-  const subscriptionWeight = freeLike && subWeight !== null && subWeight > 0 ? subWeight : null;
-  const freeDaily = freeLike && typeof record.allowFree === "boolean" ? record.allowFree : null;
+  if (isDecisionsProvider(record.provider) || nonChatType) capabilities.chat = false;
 
   return {
     provider,
@@ -203,10 +187,6 @@ export function normalizeModel(raw: unknown, provider: ProviderId): CatalogModel
     capabilities,
     nonSla,
     pricingKnown,
-    freeWeight,
-    subscriptionWeight,
-    freeDaily,
-    modality,
   };
 }
 

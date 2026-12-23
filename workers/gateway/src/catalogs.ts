@@ -11,41 +11,7 @@ interface CatalogRow {
   max_output: number | null;
   capabilities: string;
   non_sla: number;
-  raw: string | null;
   fetched_at: number;
-}
-
-interface CatalogExtras {
-  freeWeight: number | null;
-  subscriptionWeight: number | null;
-  freeDaily: boolean | null;
-  modality: string | null;
-}
-
-function parseExtras(raw: string | null): CatalogExtras {
-  const empty: CatalogExtras = {
-    freeWeight: null,
-    subscriptionWeight: null,
-    freeDaily: null,
-    modality: null,
-  };
-  if (!raw) return empty;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object") return empty;
-    return {
-      freeWeight:
-        typeof parsed.freeWeight === "number" && parsed.freeWeight > 0 ? parsed.freeWeight : null,
-      subscriptionWeight:
-        typeof parsed.subscriptionWeight === "number" && parsed.subscriptionWeight > 0
-          ? parsed.subscriptionWeight
-          : null,
-      freeDaily: typeof parsed.freeDaily === "boolean" ? parsed.freeDaily : null,
-      modality: typeof parsed.modality === "string" ? parsed.modality : null,
-    };
-  } catch {
-    return empty;
-  }
 }
 
 const NO_CAPABILITIES: ModelCapabilities = {
@@ -104,7 +70,7 @@ export async function readCatalog(
       .prepare(
         `SELECT model_id, display_name, input_usd_per_mtok, output_usd_per_mtok,
                 cached_input_usd_per_mtok, context_window, max_output, capabilities,
-                non_sla, raw, fetched_at
+                non_sla, fetched_at
            FROM provider_catalog WHERE provider = ?`,
       )
       .bind(provider)
@@ -137,7 +103,6 @@ export async function readCatalog(
         capabilities: parseCapabilities(row.capabilities),
         nonSla: row.non_sla === 1 || sentinel,
         pricingKnown,
-        ...parseExtras(row.raw),
       };
     });
     const catalog: ModelCatalog = { provider, models, fetchedAt };

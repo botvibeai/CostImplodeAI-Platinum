@@ -41,7 +41,6 @@ import { loadCatalog } from "./catalogs";
 import { gateUpstreamStream, type StreamGateResult } from "./stream";
 import type {
   ControlStateView,
-  FreeAdmitView,
   RouteEnvelope,
   RouterDeps,
 } from "./types";
@@ -181,16 +180,6 @@ function priceFor(
   catalogs: { native1api: ModelCatalog; cometapi: ModelCatalog },
 ): CatalogModel | null {
   return catalogs[provider].models.find((model) => model.modelId === modelId) ?? null;
-}
-
-/** Free models (free/* or non-SLA) spend the shared free pool and have their own limits. */
-function isFreeCandidate(
-  provider: ProviderId,
-  modelId: string,
-  catalogs: { native1api: ModelCatalog; cometapi: ModelCatalog },
-): boolean {
-  if (modelId.startsWith("free/")) return true;
-  return priceFor(provider, modelId, catalogs)?.nonSla === true;
 }
 
 function priceOf(model: CatalogModel | null): ModelPrice | null {
@@ -369,7 +358,7 @@ export class RouterCore {
       }
     }
 
-    const candidates = plan.candidates.slice(0, 3);
+    const candidates = plan.candidates.slice(0, 2);
     const attempts: RequestEventAttempt[] = [];
     let lastFailure: FailureInfo | null = null;
     let failureReason: string | null = null;
@@ -463,32 +452,6 @@ export class RouterCore {
         break;
       }
 
-      // Free models use a shared pool with a tight RPM. When the free budget is
-      // spent, skip the free candidate and use the next (paid) candidate.
-      const freeAttempt = isFreeCandidate(candidate.provider, candidate.model, catalogs);
-      if (freeAttempt) {
-        let freeAdmit: FreeAdmitView;
-        try {
-          freeAdmit = unwrapRpc(await this.deps.workspace.admitFreeRequest({ now: this.now() }));
-        } catch {
-          freeAdmit = { allowed: false, reason: "cooldown", retryAfterSeconds: null };
-        }
-        if (!freeAdmit.allowed) {
-          attempts.push({
-            provider: candidate.provider,
-            model: candidate.model,
-            outcome: "blocked",
-            errorCode: "free_limit",
-            status: null,
-            latencyMs: 0,
-            retryAfterSec: freeAdmit.retryAfterSeconds,
-          });
-          failedBefore = true;
-          failureReason = failureReason ?? "free_limit";
-          continue;
-        }
-      }
-
       const attemptStart = this.now();
 
       if (envelope.stream) {
@@ -511,15 +474,7 @@ export class RouterCore {
             latencyMs: this.now() - attemptStart,
             retryAfterSec: failure.retryAfterSeconds,
           });
-          if (freeAttempt && failure.reason === "rate_limited") {
-            // A free-pool 429 pauses free candidates only; the paid lane stays open.
-            await this.safeState(() =>
-              this.deps.workspace.noteFreeRateLimit({
-                now: this.now(),
-                retryAfterSeconds: failure.retryAfterSeconds,
-              }),
-            );
-          } else if (failure.cool) {
+          if (failure.cool) {
             await this.safeState(() =>
               this.deps.workspace.noteFailure({
                 now: this.now(),
@@ -575,15 +530,7 @@ export class RouterCore {
           latencyMs: this.now() - attemptStart,
           retryAfterSec: failure.retryAfterSeconds,
         });
-        if (freeAttempt && failure.reason === "rate_limited") {
-          // A free-pool 429 pauses free candidates only; the paid lane stays open.
-          await this.safeState(() =>
-            this.deps.workspace.noteFreeRateLimit({
-              now: this.now(),
-              retryAfterSeconds: failure.retryAfterSeconds,
-            }),
-          );
-        } else if (failure.cool) {
+        if (failure.cool) {
           await this.safeState(() =>
             this.deps.workspace.noteFailure({
               now: this.now(),

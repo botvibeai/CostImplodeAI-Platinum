@@ -153,8 +153,6 @@ function workspaceRpc(core: WorkspaceStateCore): WorkspaceRpc {
   return {
     getSummary: (input) => rpcCall(() => core.getSummary(input)),
     recordSpend: (input) => rpcCall(() => core.recordSpend(input)),
-    admitFreeRequest: (input) => rpcCall(() => core.admitFreeRequest(input)),
-    noteFreeRateLimit: (input) => rpcCall(() => core.noteFreeRateLimit(input)),
     noteFailure: (input) => rpcCall(() => core.noteFailure(input)),
     noteSuccess: (input) => rpcCall(() => core.noteSuccess(input)),
   };

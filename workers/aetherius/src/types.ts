@@ -63,18 +63,9 @@ export interface ControlRpc {
   getControl(): Promise<RpcResult<ControlStateView>>;
 }
 
-export type FreeAdmitView =
-  | { allowed: true }
-  | { allowed: false; reason: "rpm" | "rpd" | "cooldown"; retryAfterSeconds: number | null };
-
 export interface WorkspaceRpc {
   getSummary(input: { now: number }): Promise<RpcResult<WorkspaceSummaryView>>;
   recordSpend(input: { now: number; costUsd: number }): Promise<RpcResult<unknown>>;
-  admitFreeRequest(input: { now: number }): Promise<RpcResult<FreeAdmitView>>;
-  noteFreeRateLimit(input: {
-    now: number;
-    retryAfterSeconds?: number | null;
-  }): Promise<RpcResult<unknown>>;
   noteFailure(input: {
     now: number;
     provider: ProviderId;

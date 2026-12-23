@@ -14,17 +14,6 @@ down, the request retries on CometAPI.
 > (later phases) are not built yet. The full plan is in the
 > [design document](docs/superpowers/specs/2026-12-22-costimplodeai-platinum-design.md).
 
-## Price lists
-
-- [APInex price list (your AI supply)](docs/pricing/apinex.md): paid text, free models with weights, image/video/voice, RPM/RPD limits.
-- [Native1API price list (your white label)](docs/pricing/native1api.md): the same list at 5× paid rates.
-
-Auto routing (`aetherius/auto`) uses a free model first when one fits the request:
-lowest weight wins, daily-free only. Free calls have their own budget (15 RPM,
-600 free requests per UTC day per workspace); when it is spent or the provider
-returns 429, the request falls back to paid. Free weights for Native1API models
-come from the APInex supply catalog.
-
 ## Planned system
 
 - **API:** `api.costimplodeai.com` — OpenAI-compatible `/v1/chat/completions`,
