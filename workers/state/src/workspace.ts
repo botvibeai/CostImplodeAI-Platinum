@@ -51,12 +51,33 @@ export interface WorkspaceCounters {
   minuteCount: number;
 }
 
+/** Free-model usage. Free pools are shared and rate-limited per account. */
+export interface FreeUsage {
+  day: string;
+  dayCount: number;
+  minute: number;
+  minuteCount: number;
+  /** Set after an upstream free-model 429. Auto skips free until this time. */
+  blockedUntil: number | null;
+}
+
+export type FreeAdmitResult =
+  | { allowed: true }
+  | { allowed: false; reason: "rpm" | "rpd" | "cooldown"; retryAfterSeconds: number | null };
+
+/** APInex free-tier RPM per account (all keys and IPs share it). See docs/pricing/apinex.md. */
+export const FREE_RPM_LIMIT = 15;
+/** Lowest active-subscription free-model RPD (600 per UTC day). Paid models do not count toward RPD. */
+export const FREE_RPD_LIMIT = 600;
+const FREE_DEFAULT_COOLDOWN_SECONDS = 60;
+
 export interface WorkspaceStateData {
   workspaceId: string;
   settings: WorkspaceSettings;
   counters: WorkspaceCounters;
   cooldowns: Record<ProviderId, ProviderCooldown>;
   keyUsage: Record<string, number>;
+  freeUsage: FreeUsage;
   updatedAt: number | null;
 }
 
@@ -126,6 +147,16 @@ function emptyCounters(now: number): WorkspaceCounters {
   };
 }
 
+function emptyFreeUsage(now: number): FreeUsage {
+  return {
+    day: utcDay(now),
+    dayCount: 0,
+    minute: minuteBucket(now),
+    minuteCount: 0,
+    blockedUntil: null,
+  };
+}
+
 function defaultData(workspaceId: string, now: number): WorkspaceStateData {
   return {
     workspaceId,
@@ -136,6 +167,7 @@ function defaultData(workspaceId: string, now: number): WorkspaceStateData {
       cometapi: defaultCooldown("cometapi"),
     },
     keyUsage: {},
+    freeUsage: emptyFreeUsage(now),
     updatedAt: null,
   };
 }
@@ -192,6 +224,7 @@ export class WorkspaceStateCore {
           cometapi: { ...base.cooldowns.cometapi, ...(stored.cooldowns?.cometapi ?? {}) },
         };
         base.keyUsage = { ...(stored.keyUsage ?? {}) };
+        base.freeUsage = { ...base.freeUsage, ...(stored.freeUsage ?? {}) };
         base.updatedAt = stored.updatedAt ?? null;
       }
       this.data = base;
@@ -316,6 +349,68 @@ export class WorkspaceStateCore {
     data.counters.monthSpentUsd = roundUsd(data.counters.monthSpentUsd + cost);
     await this.persist(data, input.now);
     return { ...data.counters };
+  }
+
+  /**
+   * Free-model budget check. Free pools are shared and have a tight RPM with a
+   * higher RPD. When the budget is spent the Router skips free and uses paid.
+   */
+  async admitFreeRequest(input: { now: number }): Promise<FreeAdmitResult> {
+    const now = input.now;
+    const data = await this.load(now);
+    const usage = data.freeUsage;
+    let changed = false;
+    const day = utcDay(now);
+    const minute = minuteBucket(now);
+    if (usage.day !== day) {
+      usage.day = day;
+      usage.dayCount = 0;
+      changed = true;
+    }
+    if (usage.minute !== minute) {
+      usage.minute = minute;
+      usage.minuteCount = 0;
+      changed = true;
+    }
+    if (usage.blockedUntil !== null && now < usage.blockedUntil) {
+      if (changed) await this.persist(data, now);
+      return {
+        allowed: false,
+        reason: "cooldown",
+        retryAfterSeconds: Math.max(1, Math.ceil((usage.blockedUntil - now) / 1000)),
+      };
+    }
+    if (usage.minuteCount >= FREE_RPM_LIMIT) {
+      if (changed) await this.persist(data, now);
+      return {
+        allowed: false,
+        reason: "rpm",
+        retryAfterSeconds: Math.max(1, Math.ceil((60_000 - (now % 60_000)) / 1000)),
+      };
+    }
+    if (usage.dayCount >= FREE_RPD_LIMIT) {
+      if (changed) await this.persist(data, now);
+      return { allowed: false, reason: "rpd", retryAfterSeconds: null };
+    }
+    usage.minuteCount += 1;
+    usage.dayCount += 1;
+    await this.persist(data, now);
+    return { allowed: true };
+  }
+
+  /** An upstream free-model 429 pauses free candidates without cooling the paid lane. */
+  async noteFreeRateLimit(input: {
+    now: number;
+    retryAfterSeconds?: number | null;
+  }): Promise<FreeUsage> {
+    const data = await this.load(input.now);
+    const seconds =
+      typeof input.retryAfterSeconds === "number" && input.retryAfterSeconds > 0
+        ? input.retryAfterSeconds
+        : FREE_DEFAULT_COOLDOWN_SECONDS;
+    data.freeUsage.blockedUntil = input.now + Math.ceil(seconds) * 1000;
+    await this.persist(data, input.now);
+    return { ...data.freeUsage };
   }
 
   async noteFailure(input: {

@@ -743,3 +743,76 @@ describe("RouterCore: catalog fallback and unknown pricing", () => {
     expect(h.events.messages).toHaveLength(0);
   });
 });
+
+describe("RouterCore: free-first auto routing", () => {
+  function freeCatalog() {
+    return {
+      provider: "native1api" as const,
+      fetchedAt: T0,
+      models: [
+        model("native1api", "free/weight-4", 0, 0, 1_000_000, { nonSla: true, freeWeight: 4, subscriptionWeight: 3, freeDaily: true }),
+        model("native1api", "free/weight-2", 0, 0, 1_000_000, { nonSla: true, freeWeight: 2, subscriptionWeight: 3, freeDaily: true }),
+        model("native1api", "econ-a", 0.1, 0.2, 32_000),
+        model("native1api", "mid-a", 1, 2),
+        model("native1api", "mid-b", 2, 4),
+        model("native1api", "mid-c", 3, 6),
+        model("native1api", "mid-d", 4, 8),
+        model("native1api", "top-a", 10, 30, 200_000),
+        model("native1api", "top-b", 15, 60, 200_000),
+      ],
+    };
+  }
+  const autoBody = { model: AUTO_MODEL, messages: [{ role: "user", content: "Hello" }] };
+
+  it("routes aetherius/auto to the lowest-weight free model first", async () => {
+    const h = new Harness({ cacheEnabled: false });
+    await h.configKv.put("catalog:native1api", JSON.stringify(freeCatalog()));
+    h.handlers.native1api = () => completion();
+    const out = await h.send({ requestedModel: AUTO_MODEL, body: autoBody });
+    await out.response.json();
+    await out.completion;
+    expect(out.response.status).toBe(200);
+    expect(out.response.headers.get("x-ci-model")).toBe("free/weight-2");
+    expect(out.response.headers.get("x-ci-tier")).toBe("economy");
+    expect(h.calls.map((c) => c.body.model)).toEqual(["free/weight-2"]);
+    expect(h.lastEvent()).toMatchObject({ finalModel: "free/weight-2", costUsd: 0, tier: "economy" });
+    expect(h.lastEvent().savedUsd).toBeGreaterThan(0);
+  });
+
+  it("fails over from a rate-limited free model to paid without cooling the paid lane", async () => {
+    const h = new Harness({ cacheEnabled: false });
+    await h.configKv.put("catalog:native1api", JSON.stringify(freeCatalog()));
+    h.handlers.native1api = (call) =>
+      call.body.model === "free/weight-2"
+        ? new Response('{"error":{"message":"rate limit"}}', { status: 429, headers: { "Retry-After": "60" } })
+        : completion();
+
+    const first = await h.send({ requestedModel: AUTO_MODEL, body: autoBody });
+    await first.response.json();
+    await first.completion;
+    expect(first.response.status).toBe(200);
+    expect(first.response.headers.get("x-ci-model")).toBe("econ-a");
+    expect(first.response.headers.get("x-ci-failover")).toBe("1");
+    expect(h.calls.map((c) => c.body.model)).toEqual(["free/weight-2", "econ-a"]);
+    expect(h.lastEvent().attempts[0]).toMatchObject({
+      model: "free/weight-2",
+      outcome: "failed",
+      status: 429,
+    });
+    const summary = await h.summary();
+    expect(summary.cooldowns.native1api.cooling).toBe(false);
+
+    // The next request skips free during the free-pool pause and goes straight to paid.
+    h.calls = [];
+    const second = await h.send({ requestedModel: AUTO_MODEL, body: autoBody });
+    await second.response.json();
+    await second.completion;
+    expect(second.response.status).toBe(200);
+    expect(h.calls.map((c) => c.body.model)).toEqual(["econ-a"]);
+    expect(h.lastEvent().attempts[0]).toMatchObject({
+      model: "free/weight-2",
+      outcome: "blocked",
+      errorCode: "free_limit",
+    });
+  });
+});

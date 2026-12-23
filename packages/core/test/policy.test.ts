@@ -517,3 +517,107 @@ describe("planRoute with aetherius/auto", () => {
     ).toBe("no_candidates");
   });
 });
+
+describe("free-first auto routing", () => {
+  const freeModel = (id: string, weight: number, overrides: Partial<CatalogModel> = {}) =>
+    m(id, {
+      inputUsdPerMtok: 0,
+      outputUsdPerMtok: 0,
+      nonSla: true,
+      contextWindow: 1_000_000,
+      freeWeight: weight,
+      subscriptionWeight: 3,
+      freeDaily: true,
+      ...overrides,
+    });
+  const hello = { messages: [{ role: "user", content: "Hello" }] };
+  const noChat = { tools: false, structuredOutput: false, reasoning: false, vision: false, chat: false };
+  const catalogs = {
+    native1api: [
+      ...primaryTierCatalog,
+      freeModel("free/weight-6", 6),
+      freeModel("free/weight-4", 4),
+      freeModel("free/weight-2", 2),
+      freeModel("free/sub-only", 1, { freeDaily: false }),
+      freeModel("free/no-chat", 1, { capabilities: noChat }),
+      freeModel("free/short", 1, { contextWindow: 8_000 }),
+      freeModel("free/no-weight", 4, { freeWeight: null }),
+    ],
+    cometapi: backupTierCatalog,
+  };
+
+  it("uses the lowest-weight daily-free chat model first, then the paid primary and backup", () => {
+    const plan = planRoute({
+      requestedModel: AUTO_MODEL,
+      mode: "auto",
+      keys: bothKeys,
+      catalogs,
+      prompt: hello,
+    });
+    expect(plan.tier).toBe("economy");
+    expect(plan.candidates).toEqual([
+      { provider: "native1api", model: "free/weight-2", lane: "primary" },
+      { provider: "native1api", model: "econ-a", lane: "primary" },
+      { provider: "cometapi", model: "econ-a", lane: "backup" },
+    ]);
+  });
+
+  it("picks weight 4 when it is the best available and skips subscription-only, non-chat, short, and weightless free models", () => {
+    const onlyW4 = {
+      native1api: [
+        ...primaryTierCatalog,
+        freeModel("free/weight-4", 4),
+        freeModel("free/sub-only", 1, { freeDaily: false }),
+        freeModel("free/no-chat", 1, { capabilities: noChat }),
+        freeModel("free/short", 1, { contextWindow: 8_000 }),
+        freeModel("free/no-weight", 4, { freeWeight: null }),
+      ],
+      cometapi: backupTierCatalog,
+    };
+    const plan = planRoute({
+      requestedModel: AUTO_MODEL,
+      mode: "auto",
+      keys: bothKeys,
+      catalogs: onlyW4,
+      prompt: hello,
+    });
+    expect(plan.candidates[0]).toEqual({
+      provider: "native1api",
+      model: "free/weight-4",
+      lane: "primary",
+    });
+  });
+
+  it("puts a free pick first in a forced lane, before its paid pick", () => {
+    const withCometFree = {
+      native1api: primaryTierCatalog,
+      cometapi: [...backupTierCatalog, freeModel("free/c-w4", 4, { provider: "cometapi" })],
+    };
+    const plan = planRoute({
+      requestedModel: AUTO_MODEL,
+      mode: "cometapi_only",
+      keys: backupOnly,
+      catalogs: withCometFree,
+      prompt: hello,
+    });
+    expect(plan.candidates).toEqual([
+      { provider: "cometapi", model: "free/c-w4", lane: "backup" },
+      { provider: "cometapi", model: "econ-a", lane: "backup" },
+    ]);
+  });
+
+  it("keeps paid-only routing when no free model has a known weight", () => {
+    const paidOnly = {
+      native1api: [...primaryTierCatalog, freeModel("free/no-weight", 4, { freeWeight: null })],
+      cometapi: backupTierCatalog,
+    };
+    const plan = planRoute({
+      requestedModel: AUTO_MODEL,
+      mode: "auto",
+      keys: bothKeys,
+      catalogs: paidOnly,
+      prompt: hello,
+    });
+    expect(plan.candidates.map((c) => c.model)).toEqual(["econ-a", "econ-a"]);
+  });
+});

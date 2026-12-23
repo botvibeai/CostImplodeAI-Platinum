@@ -244,6 +244,67 @@ describe("normalizeCatalog", () => {
     expect(text?.contextWindow).toBe(1_000_000);
   });
 
+  it("reads free-model weights and daily-free flags; paid models have no weight", () => {
+    const free = normalizeModel(
+      {
+        id: "free/demo",
+        provider: "Free",
+        contextWindow: "1M",
+        weight: 4,
+        subscriptionWeight: 3,
+        allowFree: true,
+        supportsTools: true,
+        supportsVision: true,
+        dollarsPer1M: 0,
+        outputDollarsPer1M: 0,
+      },
+      "native1api",
+    );
+    expect(free?.freeWeight).toBe(4);
+    expect(free?.subscriptionWeight).toBe(3);
+    expect(free?.freeDaily).toBe(true);
+    expect(free?.nonSla).toBe(true);
+    expect(free?.inputUsdPerMtok).toBe(0);
+    expect(free?.capabilities.tools).toBe(true);
+    expect(free?.capabilities.vision).toBe(true);
+
+    const subOnly = normalizeModel(
+      { id: "free/sub", weight: 6, subscriptionWeight: 3, allowFree: false, dollarsPer1M: 0, outputDollarsPer1M: 0, contextWindow: "1M" },
+      "native1api",
+    );
+    expect(subOnly?.freeDaily).toBe(false);
+    expect(subOnly?.freeWeight).toBe(6);
+
+    const paid = normalizeModel(
+      { id: "paid", provider: "DeepSeek", weight: null, subscriptionWeight: null, allowFree: true, dollarsPer1M: 0.06, outputDollarsPer1M: 0.06, contextWindow: "1M" },
+      "native1api",
+    );
+    expect(paid?.freeWeight).toBeNull();
+    expect(paid?.freeDaily).toBeNull();
+    expect(paid?.inputUsdPerMtok).toBe(0.06);
+    expect(paid?.outputUsdPerMtok).toBe(0.06);
+    expect(paid?.nonSla).toBe(false);
+  });
+
+  it("marks media modalities and decisions-only free aliases as non-chat", () => {
+    const image = normalizeModel(
+      { id: "grok-imagine-2", provider: "Image", modality: "image", dollarsPer1M: 0.07, outputDollarsPer1M: 0.07, contextWindow: "Image Gen" },
+      "native1api",
+    );
+    expect(image?.capabilities.chat).toBe(false);
+    expect(image?.modality).toBe("image");
+
+    const decision = normalizeModel(
+      { id: "free/drex-v2.0", provider: "Free", modality: "decision", weight: 3, allowFree: true, dollarsPer1M: 0, outputDollarsPer1M: 0, contextWindow: "131K" },
+      "native1api",
+    );
+    expect(decision?.capabilities.chat).toBe(false);
+    expect(decision?.freeWeight).toBe(3);
+
+    const alias = normalizeModel({ id: "free/drex-v2.0", provider: "Free", dollarsPer1M: 0, outputDollarsPer1M: 0, contextWindow: "131K" }, "native1api");
+    expect(alias?.capabilities.chat).toBe(false);
+  });
+
   it("returns an empty list for unusable payloads", () => {
     expect(normalizeCatalog(null, "native1api", 1).models).toEqual([]);
     expect(normalizeCatalog({ data: "nope" }, "native1api", 1).models).toEqual([]);

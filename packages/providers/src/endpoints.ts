@@ -53,6 +53,12 @@ export function publicCatalogUrl(provider: ProviderId): string | null {
   return null;
 }
 
+/**
+ * APInex is the supply behind Native1API. Its public catalog is the live source
+ * of free-model pool weights (Native1API's catalog sends weight: null).
+ */
+export const SUPPLY_PUBLIC_CATALOG_URL = "https://api.apinex.bond/api/public/models";
+
 export function providerAuthHeaders(apiKey: string, json = false): Record<string, string> {
   const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
   if (json) headers["Content-Type"] = "application/json";

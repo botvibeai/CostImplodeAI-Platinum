@@ -1,5 +1,10 @@
 import type { ProviderId } from "@ci/core";
-import { modelsUrl, providerAuthHeaders, publicCatalogUrl } from "./endpoints";
+import {
+  modelsUrl,
+  providerAuthHeaders,
+  publicCatalogUrl,
+  SUPPLY_PUBLIC_CATALOG_URL,
+} from "./endpoints";
 import { parseRetryAfterSeconds } from "./rate-limit";
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -49,10 +54,18 @@ function mergePublicCatalog(body: unknown, publicBody: unknown): unknown {
     "context_length",
     "inputDollarsPer1M",
     "outputDollarsPer1M",
+    "dollarsPer1M",
     "pricing",
     "model_type",
+    "modality",
     "features",
     "provider",
+    "supportsTools",
+    "supportsVision",
+    "weight",
+    "subscriptionWeight",
+    "allowFree",
+    "levelWeight",
   ];
   const data = list.data.map((item) => {
     const record = toRecord(item);
@@ -87,6 +100,68 @@ async function fetchPublicCatalog(
   }
 }
 
+function listOf(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value;
+  const root = toRecord(value);
+  if (!root) return null;
+  if (Array.isArray(root.models)) return root.models;
+  if (Array.isArray(root.data)) return root.data;
+  return null;
+}
+
+/**
+ * Native1API's public catalog sends weight: null for free models. Copy the live
+ * free-model weights from the APInex supply catalog (same free pool) onto
+ * matching `free/*` entries. Best effort: on any failure the catalog is unchanged.
+ */
+async function withSupplyFreeWeights(publicBody: unknown, fetchImpl: FetchLike): Promise<unknown> {
+  const items = listOf(publicBody);
+  if (!items) return publicBody;
+  let supplyBody: unknown;
+  try {
+    const response = await fetchImpl(SUPPLY_PUBLIC_CATALOG_URL, { method: "GET" });
+    if (!response.ok) return publicBody;
+    supplyBody = await response.json();
+  } catch {
+    return publicBody;
+  }
+  const supplyItems = listOf(supplyBody);
+  if (!supplyItems) return publicBody;
+  const weights = new Map<
+    string,
+    { weight: number; subscriptionWeight: number | null; allowFree: boolean | null }
+  >();
+  for (const item of supplyItems) {
+    const record = toRecord(item);
+    if (!record || typeof record.id !== "string" || !record.id.startsWith("free/")) continue;
+    if (typeof record.weight !== "number" || !(record.weight > 0)) continue;
+    weights.set(record.id, {
+      weight: record.weight,
+      subscriptionWeight:
+        typeof record.subscriptionWeight === "number" && record.subscriptionWeight > 0
+          ? record.subscriptionWeight
+          : null,
+      allowFree: typeof record.allowFree === "boolean" ? record.allowFree : null,
+    });
+  }
+  if (weights.size === 0) return publicBody;
+  const merged = items.map((item) => {
+    const record = toRecord(item);
+    if (!record || typeof record.id !== "string") return item;
+    const extra = weights.get(record.id);
+    if (!extra) return item;
+    return {
+      ...record,
+      weight: record.weight ?? extra.weight,
+      subscriptionWeight: record.subscriptionWeight ?? extra.subscriptionWeight,
+      allowFree: record.allowFree ?? extra.allowFree,
+    };
+  });
+  if (Array.isArray(publicBody)) return merged;
+  const root = toRecord(publicBody)!;
+  return Array.isArray(root.models) ? { ...root, models: merged } : { ...root, data: merged };
+}
+
 /** Fetch and parse a provider's `/v1/models` list. Never throws. */
 export async function listProviderModels(
   provider: ProviderId,
@@ -114,7 +189,10 @@ export async function listProviderModels(
     }
     let body: unknown = await response.json();
     if (publicCatalogUrl(provider)) {
-      const publicBody = await fetchPublicCatalog(provider, fetchImpl);
+      let publicBody = await fetchPublicCatalog(provider, fetchImpl);
+      if (publicBody !== null && provider === "native1api") {
+        publicBody = await withSupplyFreeWeights(publicBody, fetchImpl);
+      }
       if (publicBody !== null) body = mergePublicCatalog(body, publicBody);
     }
     return { ok: true, status: response.status, body };

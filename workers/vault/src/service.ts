@@ -364,7 +364,7 @@ export class VaultCore {
         (provider, model_id, display_name, input_usd_per_mtok, output_usd_per_mtok,
          cached_input_usd_per_mtok, context_window, max_output, capabilities, cliffs,
          non_sla, raw, fetched_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)`;
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`;
     const inserts = catalog.models.map((model) =>
       this.deps.db
         .prepare(insertSql)
@@ -379,6 +379,12 @@ export class VaultCore {
           model.maxOutput,
           JSON.stringify(model.capabilities),
           model.nonSla ? 1 : 0,
+          JSON.stringify({
+            freeWeight: model.freeWeight ?? null,
+            subscriptionWeight: model.subscriptionWeight ?? null,
+            freeDaily: model.freeDaily ?? null,
+            modality: model.modality ?? null,
+          }),
           catalog.fetchedAt,
         ),
     );
